@@ -40,8 +40,8 @@ public class RecipeLibrary {
         @Value("${CARTIQ_RECIPE_GENERATION_ENABLED:false}") boolean enabled) throws IOException {
         this.pantry=pantry; this.validator=validator; this.secret=secret; this.enabled=enabled;
         var transport=new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
-        // Allow the private service to finish a 75-second provider read and return its classified outcome.
-        transport.setReadTimeout(Duration.ofSeconds(100));
+        // Allow the private service to report a slow provider's outcome before this hop expires.
+        transport.setReadTimeout(Duration.ofSeconds(145));
         client=RestClient.builder().baseUrl(url).requestFactory(transport).requestInterceptor((request,body,execution)->{
             String id=org.slf4j.MDC.get("requestId");
             if(id!=null) request.getHeaders().set("X-Request-Id",id);

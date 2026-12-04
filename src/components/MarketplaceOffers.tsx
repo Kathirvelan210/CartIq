@@ -142,7 +142,6 @@ export function MarketplaceOffers({query,intent,openProduct,openLocation}:{query
       {details===key&&evidence.variantId&&<Button title="Open exact pack and item details" secondary onPress={()=>{
        void api.product(location.id,evidence.variantId!).then(openProduct).catch(problem=>setError(problem.message));
       }}/>}
-      {cartEligible&&<Button title={cart.some(entry=>entry.locationId===location.id&&entry.productId===evidence.variantId&&entry.listing&&(entry.listing.retailer!==row.retailer||entry.listing.nativeId!==listing.nativeId))?"Switch cart to this listing":"Add to Cart"} disabled={working||!cartReady} onPress={()=>void add(row,item)}/>}
      </View>;
     })}
    </View>;

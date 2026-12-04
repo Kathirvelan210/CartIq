@@ -7,7 +7,7 @@ export type Place = {
 export type ShoppingLocation = Coordinates & {label:string; postcode:string|null; source:'gps'|'pin'|'manual'; localityKey?:string};
 export type SavedShoppingLocations = {selected:ShoppingLocation|null; places:ShoppingLocation[]};
 export type VerifiedLocation = ShoppingLocation & {postcode:string;verified:true;provider?:'google-demo'};
-export type DeviceSelection=Coordinates & {label:string;localityKey?:string} & {source:'gps';postcode:null;verified:false;timestamp:number;provider?:undefined};
+export type DeviceSelection=Coordinates & {label:string;localityKey?:string} & {source:'gps';postcode:string|null;verified:false;timestamp:number;provider?:undefined};
 type ManualSelection=Coordinates & {label:string;localityKey?:string;source:'manual';postcode:string|null;verified:false;provider?:undefined};
 export type SelectedLocation=VerifiedLocation|DeviceSelection|ManualSelection;
 export function manualSelection(latitude:string,longitude:string,label:string,pin=''):ManualSelection {
@@ -15,7 +15,7 @@ export function manualSelection(latitude:string,longitude:string,label:string,pi
  const point={latitude:Number(latitude.trim()),longitude:Number(longitude.trim())};
  if(!decimal.test(latitude.trim())||!decimal.test(longitude.trim())||!hasCoordinates(point))
   throw new Error('Enter a latitude between −90 and 90 and a longitude between −180 and 180.');
- if(pin.trim()&&!isIndianPin(pin))throw new Error('Enter a six-digit Indian PIN.');
+ if(!isIndianPin(pin))throw new Error('Enter a six-digit Indian PIN.');
  return {...point,label:label.trim().slice(0,100)||'Manual location',source:'manual',postcode:pin.trim()||null,verified:false};
 }
 export function deviceSelection(point:Coordinates):DeviceSelection {
@@ -39,7 +39,7 @@ export function readLocationSettings(raw:string|null):LocationSettings {
   const verified=(entry:unknown):entry is SelectedLocation=>{
    const place=readShoppingLocation(JSON.stringify(entry));
    if(place?.source==='manual')return (entry as ManualSelection).verified===false;
-   if(place?.source==='gps'&&place.postcode===null){
+   if(place?.source==='gps'&&(entry as DeviceSelection).verified===false){
     const fix=entry as DeviceSelection;
     return fix.verified===false&&fix.accuracy!=null&&Number.isFinite(fix.accuracy)&&fix.accuracy>=0&&
      Number.isFinite(fix.timestamp)&&fix.timestamp>0&&fix.timestamp<=Date.now()+5000;

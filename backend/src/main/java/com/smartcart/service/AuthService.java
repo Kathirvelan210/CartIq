@@ -31,6 +31,15 @@ public class AuthService {
         UserEntity u=new UserEntity();u.id=id();u.name=name;u.email=email;u.passwordHash=passwords.encode(password);u.sampleUser=sample;users.saveAndFlush(u);
         db.insert("user_profiles",fields("user_id",u.id,"phone",phone));db.insert("user_preferences",fields("user_id",u.id));return issue(u);
     }
+    @Transactional public void createStaff(String name,String email,String password,String role){
+        if(!Set.of("store_admin","super_admin").contains(role))throw ApiException.bad("Invalid store role.");
+        email=email.strip().toLowerCase(Locale.ROOT);
+        if(password.length()<12 || passwordTooLong(password) || !email.matches("[^ @]+@[^ @]+[.][^ @]+"))throw ApiException.bad("Use an email login and a password of 12 or more characters within 72 bytes.");
+        if(users.findByEmail(email).isPresent())throw new ApiException(HttpStatus.CONFLICT,"This email is already registered.");
+        UserEntity user=new UserEntity();user.id=id();user.name=name.strip();user.email=email;user.role=role;user.passwordHash=passwords.encode(password);
+        users.saveAndFlush(user);
+        db.insert("user_profiles",fields("user_id",user.id));db.insert("user_preferences",fields("user_id",user.id));
+    }
     @Transactional public Issued login(Login r){
         UserEntity u=users.findByEmail(r.email().trim().toLowerCase(Locale.ROOT)).orElse(null);
         if(u==null||passwordTooLong(r.password())||!passwords.matches(r.password(),u.passwordHash)){

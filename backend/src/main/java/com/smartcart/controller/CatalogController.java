@@ -16,5 +16,5 @@ public class CatalogController {
     @GetMapping("/locations") public List<Location> locations(){return catalog.locations();}
     @GetMapping("/categories") public List<Category> categories(){return catalog.categories();}
     @GetMapping("/platforms") public List<Platform> platforms(){return catalog.platforms();}
-    @GetMapping("/meta") public Map<String,Object> meta(){return Map.of("sample",catalog.sample(),"groceryProvider",catalog.sample()?"SAMPLE_ONLY":"QUICKCOMMERCEAPI","orderingEnabled",false,"version","0.2.0","message","Retailer ordering and payments are outside this shopping-list application. Provider access needs verified credentials and permission.");}
+    @GetMapping("/meta") public Map<String,Object> meta(){return Map.of("sample",catalog.sample(),"groceryProvider",catalog.sample()?"SAMPLE_ONLY":"QUICKCOMMERCEAPI","orderingEnabled",true,"version","0.2.0","message","CartIQ accepts RS Store orders. Partner retailers supply comparison offers.");}
 }

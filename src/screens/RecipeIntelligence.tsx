@@ -1,11 +1,14 @@
 import React,{useState} from 'react';
-import {ChefHat,Check,SlidersHorizontal} from 'lucide-react-native';
+import {ChefHat,SlidersHorizontal} from 'lucide-react-native';
 import {recipeRequest} from '../services/recipe-preferences';
+import {recipeRequestWindow,sendRecipeRequest} from '../services/recipe-request-window';
 import {scheduleWeek} from '../services/weekly-recipes';
 import {Linking,Pressable,Switch,View} from 'react-native';
 import {Button,Empty,Field,Heading,Label,ui} from '../components/ui';
 import {RetailerComparison} from '../components/RetailerComparison';
-import {recipeIntelligence,type BasketRetailer,type Meal,type MealRequest,type PackRef,type RecipeEntry,type RecipeFilter,type RecipePlan} from '../services/recipe-intelligence';
+import {recipeIntelligence,type Meal,type MealRequest,type PackRef,type RecipeEntry,type RecipeFilter,type RecipePlan} from '../services/recipe-intelligence';
+import {RecipeDetail} from '../components/RecipeDetail';
+import {RecipeStorePack} from '../components/RecipeStorePacks';
 import {useStore} from '../store';
 import {C,money} from '../theme';
 
@@ -59,10 +62,19 @@ function RecipeWorkspace(){
  const [amounts,setAmounts]=useState<Record<string,string>>({}),[substitutions,setSubstitutions]=useState<Record<string,string>>({});
  const [output,setOutput]=useState<{request:MealRequest;plan:RecipePlan}|null>(null),[live,setLive]=useState<PackRef|null>(null);
  const [busy,setBusy]=useState(''),[error,setError]=useState('');
+ const owner=store.user?.id??'';
+ const [,redraw]=React.useReducer((n:number)=>n+1,0);
+ const wait=recipeRequestWindow(owner);
+ const waiting=wait.seconds>0||wait.pending;
+ React.useEffect(()=>{
+  if(!waiting)return;
+  const timer=setInterval(redraw,500);
+  return ()=>clearInterval(timer);
+ },[waiting]);
+ const waitLabel=wait.pending?'AI request in progress…':`Try again in ${wait.seconds}s`;
  function change(key:keyof RecipeFilter,value:string){filter(prev=>({...prev,[key]:value}));}
  const planKey=JSON.stringify([meals,budget,amounts,substitutions]);
  const [pricedKey,setPricedKey]=useState('');
- const [cartAdded,setCartAdded]=useState(false);
  const stale=pricedKey!==planKey;
  const plan=output?.plan;
 
@@ -93,7 +105,8 @@ function RecipeWorkspace(){
   const eligible=await recipeIntelligence.browse({...filters,budgetMinor:budgetMinor(discoveryBudget)});
   if(!eligible.length)throw new Error('No catalogue recipes match these filters. Try a wider selection or generate an individual recipe.');
   const instruction='Plan a varied week. Use each suitable recipe before repeating it.';
-  const week=await recipeIntelligence.week(text.length+instruction.length+1<=600?text+'\n'+instruction:text,usePantry,filters.diet);
+  const week=await sendRecipeRequest(owner,()=>recipeIntelligence.week(text.length+instruction.length+1<=600?text+'\n'+instruction:text,usePantry,filters.diet),redraw);
+  if(!week)return;
   const eligibleIds=new Set(eligible.map(entry=>entry.id));
   const matches=week.filter(entry=>eligibleIds.has(entry.id));
   const picked=new Set(matches.map(entry=>entry.id));
@@ -117,12 +130,7 @@ function RecipeWorkspace(){
   }
   const request={locationId:store.location.id,meals,budgetMinor:budgetMinor(budget),onHand,substitutions};
   const result=await recipeIntelligence.plan(request);
-  setOutput({request,plan:result});setPricedKey(planKey);setLive(null);setCartAdded(false);
- }
- async function addCart(retailer:BasketRetailer){
-  if(!output||stale)return;
-  await recipeIntelligence.cart(output.request,retailer);
-  setCartAdded(true);await store.refreshCart();store.toast('Missing ingredients added to your cart.');
+  setOutput({request,plan:result});setPricedKey(planKey);setLive(null);
  }
 
  return <View>
@@ -155,50 +163,27 @@ function RecipeWorkspace(){
     </View>}
     <View style={[ui.row,{justifyContent:'space-between',gap:12}]}><Label style={{flex:1}}>Share pantry ingredient names with AI</Label><Switch accessibilityLabel="Include pantry ingredient names" value={usePantry} onValueChange={setUsePantry}/></View>
     {busy==='generate'&&<View accessibilityLiveRegion="polite"><Label>Preparing your ingredients and cooking steps. This can take over a minute.</Label></View>}
-    <Button title="Generate recipe" loading={busy==='generate'} disabled={!!busy||!hasRequest} onPress={()=>void perform('generate',async()=>{
-     const text=requestText();select(null);const entry=await recipeIntelligence.generate(text,usePantry);choose(entry);if(discoveryBudget)setBudget(discoveryBudget);
+    <Button title={waiting?waitLabel:'Generate recipe'} loading={busy==='generate'} disabled={waiting||!!busy||!hasRequest} onPress={()=>void perform('generate',async()=>{
+     const text=requestText();const entry=await sendRecipeRequest(owner,()=>recipeIntelligence.generate(text,usePantry),redraw);
+     if(entry){choose(entry);if(discoveryBudget)setBudget(discoveryBudget);}
     })}/>
 
    </View>
   </View>}
-  {selected&&<Section title={selected.recipe.name}>
-   <Pressable accessibilityRole="button" onPress={()=>{select(null);setError('');}} style={{alignSelf:'flex-start',paddingVertical:6}}><Label style={{color:C.green}}>Change recipe preferences</Label></Pressable>
-   <Label muted>{selected.kind==='CURATED'?'Curated adaptation':'AI-generated draft'} · {selected.recipe.cuisine} · {human(selected.recipe.diet)} · {human(selected.recipe.difficulty)}</Label>
-   <Label>{selected.recipe.description}</Label><Label muted>{selected.recipe.servings} base servings · {selected.recipe.prepMinutes} min prep · {selected.recipe.cookMinutes} min cooking</Label>
-   <View style={[ui.row,{justifyContent:'space-between',flexWrap:'wrap',gap:8}]}>
-    <Heading style={{fontSize:18}}>Ingredients for {selected.recipe.servings}</Heading>
-    <Label muted>{selected.recipe.ingredients.length-checked.length} to buy</Label>
-   </View>
-   <Label muted>Tick the ingredients you already have in the quantities shown.</Label>
-   <Pressable accessibilityRole="button" onPress={()=>setOnlyNeeded(!onlyNeeded)} style={{alignSelf:'flex-start',paddingVertical:7}}>
-    <Label style={{color:C.green}}>{onlyNeeded?'Show all ingredients':'Show shopping list'}</Label></Pressable>
-   {selected.recipe.ingredients.map((part,i)=>{
-    const owned=checked.includes(i);
-    if(onlyNeeded&&owned)return null;
-    return <Pressable key={i} accessibilityRole="checkbox" accessibilityLabel={`Already have ${part.name}, ${part.quantity} ${part.unit}`}
-     accessibilityState={{checked:owned}} onPress={()=>setChecked(current=>current.includes(i)?current.filter(n=>n!==i):[...current,i])}
-     style={[ui.row,{gap:10,minHeight:46,borderBottomWidth:1,borderColor:C.line}]}>
-     <View style={{width:22,height:22,borderRadius:6,borderWidth:1,borderColor:owned?C.green:C.muted,backgroundColor:owned?C.green:C.paper,alignItems:'center',justifyContent:'center'}}>{owned&&<Check size={16} color={C.onGreen}/>}</View>
-     <Label style={{flex:1,textDecorationLine:owned?'line-through':'none'}}>{part.name}</Label>
-     <Label style={{fontWeight:'700'}}>{part.quantity} {part.unit}</Label>
-    </Pressable>;
-   })}
-   {onlyNeeded&&checked.length===selected.recipe.ingredients.length&&<Label>All ingredients are on hand.</Label>}
-   <Heading style={{fontSize:18,marginTop:8}}>How to cook</Heading>
-   {selected.recipe.steps.map((step,i)=><View key={i} style={{flexDirection:'row',alignItems:'flex-start',gap:12}}>
-    <View style={{minWidth:28,height:28,borderRadius:14,backgroundColor:C.mint,alignItems:'center',justifyContent:'center'}}><Label style={{fontWeight:'700'}}>{i+1}</Label></View>
-    <Label style={{flex:1,lineHeight:23}}>{step}</Label>
-   </View>)}
-   {selected.recipe.substitutions.length>0&&<><Heading style={{fontSize:17}}>Suggested substitutions</Heading>{selected.recipe.substitutions.map((item,i)=><Label key={i}>{item}</Label>)}</>}
+  {selected&&<>
+   <RecipeDetail entry={selected} checked={checked} onlyNeeded={onlyNeeded} onFilter={setOnlyNeeded}
+    onCheck={i=>setChecked(current=>current.includes(i)?current.filter(n=>n!==i):[...current,i])}
+    onEdit={()=>{select(null);setError('');}}/>
+   <Section title="Plan this meal">
    {selected.source&&<Button title="Open source recipe" secondary onPress={()=>{if(selected.source)void Linking.openURL(selected.source).catch(()=>{});}}/>}
    {selected.kind==='GENERATED'&&<Label muted>Review the draft, ingredients and cooking steps before use. The draft is available for about 30 minutes.</Label>}
    <View style={{flexDirection:'row',gap:10,flexWrap:'wrap'}}><View style={{flex:1,minWidth:120}}><Field label="Meal day (1–7)" value={day} onChangeText={setDay} keyboardType="number-pad"/></View>
    <View style={{flex:1,minWidth:120}}><Field label="Plan servings (1–20)" value={servings} onChangeText={v=>{setServings(v);setChecked([]);}} keyboardType="number-pad"/></View></View>
    {Number(servings)!==selected.recipe.servings&&<Label muted>For a different serving count, enter your on-hand amounts in the meal plan.</Label>}
    <Button title="Add to meal plan" disabled={!!busy} onPress={addMeal}/>
-  </Section>}
+  </Section></>}
   <Section title="Meal plan and shopping list">
-   <Button title={suggested.length?'Replace suggested meals with AI':'Suggest seven meals with AI'} secondary loading={busy==='week'} disabled={!!busy||!hasRequest||manualCount>7} onPress={()=>void perform('week',suggestWeek)}/>
+   <Button title={waiting?waitLabel:suggested.length?'Replace suggested meals with AI':'Suggest seven meals with AI'} secondary loading={busy==='week'} disabled={waiting||!!busy||!hasRequest||manualCount>7} onPress={()=>void perform('week',suggestWeek)}/>
    {weekReview&&<View style={{gap:8}} accessibilityLiveRegion="polite">
     <Label>{suggested.length===1?'One dish suggested. Choose another to build a varied week.':
      suggested.length===0?'No suggested meals in your plan.':
@@ -221,6 +206,7 @@ function RecipeWorkspace(){
     {stale&&<Label muted>Recalculate after changes to update the shopping list and estimates.</Label>}
     {plan.ingredients.map(row=><View key={row.key} style={{gap:8,borderTopWidth:1,borderTopColor:C.line,paddingTop:12}}>
      <Label style={{fontWeight:'700'}}>{row.name}</Label><Label muted>Need {row.required} {row.unit} · Pantry {row.pantry} · Missing {row.missing}</Label>
+     {!stale&&row.missing>0&&<RecipeStorePack key={row.name} name={row.name}/>}
      <Field label={`On hand for ${row.name} (${row.unit})`} placeholder="Use saved pantry" value={amounts[row.key]??''} keyboardType="decimal-pad" onChangeText={v=>setAmounts(current=>({...current,[row.key]:v}))}/>
      {row.substitutions.length>0&&<Choices label={`Substitute for ${row.key.split('/')[0]}`} values={['',...row.substitutions.map(s=>s.name)]}
       selected={row.substitutions.find(s=>s.id===substitutions[row.key])?.name??''} select={name=>setSubstitutions(current=>{
@@ -232,8 +218,7 @@ function RecipeWorkspace(){
      {!stale&&store.shoppingLocation&&row.cataloguePacks.map(pack=><Button key={pack.variantId} secondary title={`Open live search for ${pack.productName} ${pack.label}`} onPress={()=>setLive(pack)}/>)}
     </View>)}
     {plan.baskets.map(basket=><View key={basket.retailer} style={{gap:7}}><Label>{retailerName[basket.retailer]} · {basket.estimatedSubtotalMinor===null?`Partial ${money(basket.pricedSubtotalMinor/100)} · ${basket.missingIngredients} missing prices or packs`:money(basket.estimatedSubtotalMinor/100)}</Label>
-     <Button title={`Add ${retailerName[basket.retailer]} packs to cart`} secondary disabled={!!busy||stale||cartAdded||!basket.complete||!plan.ingredients.some(i=>i.missing>0)} onPress={()=>void perform('cart',()=>addCart(basket.retailer))}/></View>)}
-    {cartAdded&&<Label muted>Packs were added to your cart. Recalculate to prepare another shopping list.</Label>}
+     </View>)}
     <Label muted>{plan.sample?'Illustrative sample estimates. ':'Recorded price estimates. '}Totals cover grocery packs before fees. The cart is recalculated when you add packs.</Label>
     {!!budgets[plan.budgetStatus]&&<Label>{budgets[plan.budgetStatus]}</Label>}
    </>}

@@ -1,5 +1,9 @@
 # CHANGELOG.md
 
+## Repeat retailer searches · 20 November 2026
+
+The comparison screen restores previously fetched products for the signed-in shopper, query, delivery coordinates, PIN and selected retailers. One-store and multi-store searches use the same controls. If a selected store has no reusable products, the shopper can preview the missing requests and confirm their maximum credit cost. Each confirmed refresh requires its own ledger reservation.
+
 ## GitHub repository publication · 20 November 2026
 
 - Initialized Git repository for CartIQ on `main` branch.

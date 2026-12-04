@@ -1,5 +1,9 @@
 # Price data dictionary
 
+## Private retailer search receipts
+
+The local comparison service can reuse a retailer's nonempty search result within the shorter of its offer freshness window and its five-minute in-memory receipt lifetime, measured from preview creation. It scopes reuse to the account, normalized query, coordinates, PIN and retailer. Reopening the same search within that window can restore the original listing IDs, prices and fetch times. Restarting Spring clears the receipts. Reading a receipt has zero provider cost. Previously fetched prices are labelled in the UI. Empty results and expired receipts can lead to a fresh credit preview. Pending billing and attempts lacking individual settlement evidence still block a repeat dispatch.
+
 ## Marketplace reuse
 
 The marketplace response carries the normalized provider listing and per-row offer evidence. Native listing ID, prices and supply details are provider values. Unavailable optional fields stay null. Reused data is labelled **Previously retrieved** and retains the original fetch time, an upstream observation time when available, expiry and the provider request ID. A shopping-plan quote derived from that cache has origin `RETRIEVED_OFFER`. It is transient and is removed when the result expires or the operator disables its pilot.

@@ -19,13 +19,12 @@ public class ShoppingPositions {
         long now = Instant.now().toEpochMilli();
         if (fix == null || !coordinate(fix.latitude(),90) || !coordinate(fix.longitude(),180)
             || fix.observedAt()==null || fix.observedAt()<now-TTL || fix.observedAt()>now+5000
-            || fix.postcode()!=null && !fix.postcode().matches("[1-9][0-9]{5}")
+            || fix.postcode()==null || !fix.postcode().matches("[1-9][0-9]{5}")
             || !("gps".equals(fix.source()) || "pin".equals(fix.source()) || "manual".equals(fix.source()))
             || "manual".equals(fix.source()) && fix.accuracy()!=null
-            || "pin".equals(fix.source()) && fix.postcode()==null
             || "gps".equals(fix.source()) && fix.accuracy()==null
             || fix.accuracy()!=null && (!Double.isFinite(fix.accuracy()) || fix.accuracy()<0))
-            throw ApiException.bad("Select a recent device fix or a resolved Indian PIN.");
+            throw ApiException.bad("Select a recent shopping location with a six-digit delivery PIN.");
         active.values().removeIf(point -> point.observedAt()<now-TTL);
         if (!active.containsKey(owner) && active.size()>=4096)
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"Position selection is temporarily busy.");

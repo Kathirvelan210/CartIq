@@ -15,7 +15,7 @@ import {ProductArt} from '../components/ProductArt';
 import {RetailerComparison} from '../components/RetailerComparison';
 import {DepartmentGrid} from '../components/DepartmentGrid';
 import type {BrowseIntent} from '../services/department-lookup';
-import {departmentSearch,groceryQueries,type GroceryCategory} from '../services/grocery-categories';
+import {departments,type GroceryCategory} from '../services/grocery-categories';
 import {Button,Empty,Field,Heading,IconButton,Label,ui} from '../components/ui';
 import {shoppingKey,shoppingLocationLabel} from '../services/shopping-location';
 export function Discover({openProduct,openLocation,openSmart,recent,onResultsOpen,onBrowseChange,onDepartments,submitted,searchOnly=false,savedOnly=false,initialQuery='',initialCategory='All'}:{openProduct:(p:Product)=>void;openLocation:()=>void;openSmart:(tool:'Price trends'|'Cart'|'Overview'|'Recipes')=>void;recent:Product[];onResultsOpen?:()=>void;onDepartments:()=>void;submitted?:BrowseIntent;onBrowseChange?:(browse:boolean)=>void;searchOnly?:boolean;savedOnly?:boolean;initialQuery?:string;initialCategory?:string}) {
@@ -88,15 +88,14 @@ export function Discover({openProduct,openLocation,openSmart,recent,onResultsOpe
  const retryListing=()=>{if(connectedList&&locationId)setRetry(n=>n+1);else void store.refresh();};
  const cols=1, categoryNames=categories.filter(name=>name!=='All'), tileColumns=width>=1500?6:width>=1100?4:width>=650?3:2;
  useEffect(()=>{onBrowseChange?.(browse);},[browse,onBrowseChange]);
- return <View>{browse&&<><GroceryLandingIntro location={store.savedSelection?shoppingLocationLabel(store.savedSelection)+(store.shoppingLocation?'':' · refresh GPS'):store.catalogueSelection?store.catalogueSelection.name+' · '+store.catalogueSelection.postcode:'Choose shopping location'} openLocation={openLocation}/></>} {!browse&&<View style={[ui.row,{justifyContent:'space-between',marginBottom:24}]}><View style={{flex:1}}><Heading style={{fontSize:width<400?25:30}}>{savedOnly?'Saved products':retailCategory??(query||'Search groceries')}</Heading></View>{!savedOnly&&<IconButton label="Choose delivery location" onPress={openLocation} style={{backgroundColor:C.mint}}><MapPin size={20} color={C.green}/></IconButton>}</View>}
+ return <View style={browse?{width:'100%',maxWidth:1240,alignSelf:'center'}:undefined}>{browse&&<><GroceryLandingIntro location={store.savedSelection?shoppingLocationLabel(store.savedSelection)+(store.shoppingLocation?'':!store.savedSelection.postcode?' · Add delivery PIN':' · refresh GPS'):store.catalogueSelection?store.catalogueSelection.name+' · '+store.catalogueSelection.postcode:'Choose shopping location'} openLocation={openLocation}/></>} {!browse&&<View style={[ui.row,{justifyContent:'space-between',marginBottom:24}]}><View style={{flex:1}}><Heading style={{fontSize:width<400?25:30}}>{savedOnly?'Saved products':(retailCategory?departments[retailCategory].label:query||'Search groceries')}</Heading></View>{!savedOnly&&<IconButton label="Choose delivery location" onPress={openLocation} style={{backgroundColor:C.mint}}><MapPin size={20} color={C.green}/></IconButton>}</View>}
  {!savedOnly&&!store.demo&&browse&&<>
-  <Label muted>Browse Blinkit, Zepto and Swiggy Instamart at your shopping location.</Label>
-  <DepartmentGrid open={topic=>browseRetailer(departmentSearch[topic],topic)}/>
+  <DepartmentGrid open={topic=>browseRetailer(departments[topic].search,topic)}/>
  </>}
  {retailCategory&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:6,marginBottom:10}}>
-  {[departmentSearch[retailCategory],...groceryQueries[retailCategory].filter(t=>t!==departmentSearch[retailCategory!])].map(term=>
+  {[departments[retailCategory].search,...departments[retailCategory].suggestions.filter(t=>t!==departments[retailCategory!].search)].map(term=>
    <Pressable key={term} accessibilityRole="button" onPress={()=>browseRetailer(term,retailCategory)} style={[ui.pill,{backgroundColor:term===retailTerm?C.green:C.mint}]}>
-    <Label style={{color:term===retailTerm?C.onGreen:C.green}}>{term===departmentSearch[retailCategory]?'All '+retailCategory.toLowerCase():term}</Label>
+    <Label style={{color:term===retailTerm?C.onGreen:C.green}}>{term===departments[retailCategory].search?'All '+departments[retailCategory].label.toLowerCase():term}</Label>
    </Pressable>)}
  </View>}
  {!savedOnly&&!store.demo&&!!retailerQuery&&(!store.user?<Label>Sign in to search retailers.</Label>:!store.shoppingLocation?<Button title="Choose a delivery location" onPress={openLocation}/>:<RetailerComparison key={shoppingKey(retailerQuery,store.shoppingLocation,store.user.id)} query={retailerQuery} location={store.shoppingLocation} admin={false} privateSearch/>)}
@@ -126,7 +125,7 @@ export function Discover({openProduct,openLocation,openSmart,recent,onResultsOpe
  </>}
  </>}
  {browse&&<View style={{marginTop:24,gap:12}}><Heading style={{fontSize:20}}>Smart tools for your next shop</Heading><Label muted>Explore price trends, basket planning, recommendations and recipe lists. Results depend on available data.</Label><View style={{flexDirection:'row',flexWrap:'wrap',gap:10}}>{([{title:'Price prediction',page:'Price trends',detail:'Recorded history and experimental forecasts.'},{title:'Smart cart optimizer',page:'Cart',detail:'Review your basket and available planning tools.'},{title:'Personal recommendations',page:'Overview',detail:'Suggestions from your shopping workspace.'},{title:'Recipe planner',page:'Recipes',detail:'Plan servings, ingredients and pantry needs.'}] as const).map(({title,page,detail})=><Pressable key={title} accessibilityRole="button" onPress={()=>openSmart(page)} style={[ui.card,{flexGrow:1,minWidth:150,padding:14}]}><Label style={{fontWeight:'700'}}>{title}</Label><Label muted style={{fontSize:11}}>{detail}</Label><Label style={{fontSize:11,color:C.green,marginTop:6}}>Explore →</Label></Pressable>)}</View></View>}
- <View style={{paddingVertical:28,alignItems:'center',gap:5}}><View style={[ui.row,{gap:5}]}><Sparkles size={12} color={C.green}/><Label style={{fontSize:11,color:C.green,fontWeight:'600'}}>A little smarter, every shop.</Label></View><Label muted style={{fontSize:10,textAlign:'center'}}>Eligible totals include known fulfillment charges. CartIQ does not place retailer orders yet.</Label></View></View>;
+ <View style={{paddingVertical:28,alignItems:'center',gap:5}}><View style={[ui.row,{gap:5}]}><Sparkles size={12} color={C.green}/><Label style={{fontSize:11,color:C.green,fontWeight:'600'}}>A little smarter, every shop.</Label></View><Label muted style={{fontSize:10,textAlign:'center'}}>Eligible totals include known fulfillment charges. Shop RS Store directly on CartIQ.</Label></View></View>;
 }
 
 

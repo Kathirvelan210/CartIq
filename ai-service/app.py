@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator
 from sklearn.linear_model import LinearRegression
 from training import ModelRegistry
 from recipe_generation import GenerateRequest, RecipeDraft, WeekRequest, WeekChoices, ShoppingQuestion, ShoppingRoute, generate, generation_readiness
+from gemini_credentials import replace_key
+from pydantic import SecretStr
 from price_prediction import Experiment, experiment
 
 registry = ModelRegistry()
@@ -140,6 +142,17 @@ def recipe_readiness(x_service_token: Annotated[str | None, Header()] = None):
         raise HTTPException(503, "Private service authentication is not configured")
     authorize(x_service_token)
     return generation_readiness()
+
+class GeminiCredential(BaseModel):
+    key: SecretStr
+
+@app.put("/internal/credentials/gemini", status_code=204)
+def rotate_gemini(request: GeminiCredential, x_service_token: Annotated[str | None, Header()] = None):
+    if not os.getenv("AI_SERVICE_SECRET"):
+        raise HTTPException(503, "Private service authentication is not configured")
+    authorize(x_service_token)
+    replace_key(request.key.get_secret_value())
+    return Response(status_code=204)
 
 
 @app.post("/recipes/generate", response_model=RecipeDraft)

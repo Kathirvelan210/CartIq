@@ -64,7 +64,6 @@ export function FourSourceComparison({product,locationId,locationName,offline,ad
      <Label style={{color:option.eligible?C.green:C.red,fontWeight:'700'}}>{option.eligible?'Eligible':'Not eligible'} · {option.reason}</Label>
      <Label muted>Source: {option.dataSource||'Unavailable'} · Verification: {option.verificationStatus||'Unknown'} · Observed: {option.observedAt?new Date(option.observedAt).toLocaleString():'Unknown'}</Label>
     </View>)}
-    {winner&&<Button title="Add Best Option to Cart" loading={adding} onPress={()=>{if(!location||!result)return;setAdding(true);setError('');void addBest(selected,{locationId,...location,quantity,fulfillment},result).catch(e=>{setResult(null);setError(e instanceof Error?e.message:'Could not add this option.');}).finally(()=>setAdding(false));}}/>}
    </>}
    {user&&shoppingLocation&&<RetailerComparison key={shoppingKey(retailerQuery,shoppingLocation,user.id)}
     query={retailerQuery} location={shoppingLocation} admin={user.role==='admin'} privateSearch/>}

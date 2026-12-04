@@ -10,6 +10,6 @@ export type CatalogueMetadata = {gtins:string[];sources:{
 export type ComparisonOption = {source:'blinkit'|'instamart'|'zepto'|'offline';name:string;variantId:string;priceMinor:number|null;unitPriceMinor:number|null;unitLabel:string;availability:string;stockQuantity:number|null;distanceKm:number|null;deliveryMinor:number|null;handlingMinor:number|null;minimumMinor:number|null;totalMinor:number|null;dataSource:string|null;observedAt:string|null;verificationStatus:string|null;eligible:boolean;reason:string;sourceId:string};
 export type ComparisonResult = {product:Product;quantity:number;fulfillment:'pickup'|'delivery';options:ComparisonOption[];lowestEligible:ComparisonOption|null;savingsMinor:number|null;explanation:string};
 export type ComparisonQuery = {locationId:string;latitude:number;longitude:number;radiusKm:number;quantity:number;fulfillment:'pickup'|'delivery'};
-export type User = {id:string; name:string; email:string; role:'customer'|'admin';sample?:boolean};
+export type User = {id:string; name:string; email:string; role:'customer'|'admin'|'store_admin'|'super_admin';sample?:boolean};
 export type Session = {token:string; user:User};
 export type AdminData = {users:number; products:number; categories:number; platforms:{id:PlatformId; enabled:boolean; status:string; syncedAt:string|null}[]};

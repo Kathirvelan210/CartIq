@@ -21,6 +21,32 @@ public class BudgetService {
     @Transactional public Budget save(String user,BudgetInput input){parse(input.month());var row=db.maybe("SELECT id FROM monthly_budgets WHERE user_id=? AND budget_month=?",user,input.month());if(row.isPresent())db.run("UPDATE monthly_budgets SET limit_minor=?,updated_at=? WHERE user_id=? AND budget_month=?",input.limitMinor(),Instant.now(),user,input.month());else db.insert("monthly_budgets",fields("id",id(),"user_id",user,"budget_month",input.month(),"limit_minor",input.limitMinor()));alert(user);return budget(user,input.month());}
     @Transactional public void expense(String user,ExpenseInput input){db.one("SELECT id FROM product_categories WHERE id=?",input.categoryId());db.insert("budget_transactions",fields("id",id(),"user_id",user,"category_id",input.categoryId(),"amount_minor",input.amountMinor(),"occurred_at",Instant.now(),"note",input.note().trim()));alert(user);}
     public List<MonthSpend> trend(String user){List<MonthSpend> result=new ArrayList<>();for(int i=5;i>=0;i--){String month=YearMonth.now(ZONE).minusMonths(i).toString();result.add(new MonthSpend(month,budget(user,month).spentMinor()));}return result;}
+    public List<ShoppingDay> shoppingDays(String user,YearMonth month){
+        var start=month.minusMonths(5).atDay(1).atStartOfDay(ZONE).toInstant();
+        var end=month.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant();
+        // History-linked expenses already contribute through their purchase total.
+        var events=db.rows("""
+            SELECT o.created_at AS event_time,o.total_minor AS amount,1 AS purchases,
+                   (SELECT SUM(l.quantity) FROM rs_order_lines l WHERE l.order_id=o.id) AS packs,0 AS expenses
+            FROM rs_orders o WHERE o.user_id=? AND o.created_at>=? AND o.created_at<?
+                AND o.stage IN ('PAID','PAY_ON_DELIVERY')
+            UNION ALL
+            SELECT h.purchased_at,h.total_minor,1,
+                   (SELECT SUM(i.quantity) FROM shopping_history_items i WHERE i.history_id=h.id),0
+            FROM shopping_history h WHERE h.user_id=? AND h.purchased_at>=? AND h.purchased_at<? AND h.sample=FALSE
+            UNION ALL
+            SELECT occurred_at,amount_minor,0,0,1 FROM budget_transactions
+            WHERE user_id=? AND occurred_at>=? AND occurred_at<? AND history_id IS NULL
+            """,user,start,end,user,start,end,user,start,end);
+        var days=new TreeMap<LocalDate,ShoppingDay>(Comparator.reverseOrder());
+        for(var event:events){
+            var day=time(event,"event_time").atZone(ZONE).toLocalDate();
+            var row=new ShoppingDay(day,num(event,"amount"),num(event,"purchases"),num(event,"packs"),num(event,"expenses"));
+            days.merge(day,row,(a,b)->new ShoppingDay(day,a.amountMinor()+b.amountMinor(),a.purchases()+b.purchases(),
+                a.packs()+b.packs(),a.expenses()+b.expenses()));
+        }
+        return List.copyOf(days.values());
+    }
     public List<Purchase> history(String user){return db.rows("SELECT h.*,(SELECT SUM(quantity) FROM shopping_history_items i WHERE i.history_id=h.id) AS item_count FROM shopping_history h WHERE h.user_id=? ORDER BY h.purchased_at DESC LIMIT 100",user).stream().map(r->new Purchase(text(r,"id"),text(r,"platform_id"),num(r,"total_minor"),num(r,"savings_minor"),time(r,"purchased_at"),bool(r,"sample"),(int)num(r,"item_count"))).toList();}
     @Transactional public Purchase recordSample(String user,PurchaseInput input){if(!catalog.sample())throw ApiException.bad("Retailer-confirmed purchases are not connected. Record your actual receipt amount as an expense instead.");if(input.requestKey().length()>80)throw ApiException.bad("Invalid request key.");var existing=db.maybe("SELECT id FROM shopping_history WHERE user_id=? AND request_key=?",user,input.requestKey());if(existing.isPresent())return history(user).stream().filter(p->p.id().equals(text(existing.get(),"id"))).findFirst().orElseThrow();if(input.items().stream().map(BasketLine::productId).distinct().count()!=input.items().size())throw ApiException.bad("Duplicate items are not allowed.");db.one("SELECT id FROM grocery_platforms WHERE id=?",input.platform());String history=id();long total=0,savings=0;List<Map<String,Object>> records=new ArrayList<>();for(var i:input.items()){Product p=catalog.product(i.productId(),input.locationId());Offer o=p.offers().stream().filter(catalog::eligible).filter(v->v.platform().equals(input.platform())).findFirst().orElseThrow(()->ApiException.bad("A fresh available price is missing for one selected item."));long cost=o.priceMinor()*i.quantity();total+=cost;long max=p.offers().stream().filter(catalog::eligible).mapToLong(Offer::priceMinor).max().orElse(o.priceMinor());savings+=(max-o.priceMinor())*i.quantity();String category=text(db.one("SELECT p.category_id FROM products p JOIN product_variants v ON v.product_id=p.id WHERE v.id=?",p.id()),"category_id");records.add(fields("id",id(),"history_id",history,"variant_id",p.id(),"quantity",i.quantity(),"unit_price_minor",o.priceMinor(),"category_id",category));}
         db.insert("shopping_history",fields("id",history,"user_id",user,"location_id",input.locationId(),"platform_id",input.platform(),"total_minor",total,"savings_minor",savings,"purchased_at",Instant.now(),"sample",true,"request_key",input.requestKey()));for(var r:records){db.insert("shopping_history_items",r);db.insert("budget_transactions",fields("id",id(),"user_id",user,"history_id",history,"category_id",r.get("category_id"),"amount_minor",((Long)r.get("unit_price_minor"))*((Integer)r.get("quantity")),"occurred_at",Instant.now(),"note","Sample purchase recorded by user"));db.run("UPDATE replenishment_records SET last_purchased_at=?,updated_at=? WHERE user_id=? AND variant_id=?",Instant.now(),Instant.now(),user,r.get("variant_id"));}

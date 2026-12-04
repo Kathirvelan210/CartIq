@@ -16,6 +16,7 @@ import {Button,Empty,Heading,IconButton,Label,ui} from '../components/ui';
 import {ProductArt} from '../components/ProductArt';
 import {RetailerLink} from '../components/RetailerLink';
 import {LivePackOffers} from '../components/LivePackOffers';
+import {RetailerBasket} from '../components/RetailerBasket';
 export function Cart({browse,openProduct}:{browse:()=>void;openProduct?:(p:Product)=>void}){
  const {liveCart,toast,user,shoppingLocation,cart,products,location,setCartQuantity,clearCart,refresh,loading,error,demo,cartMode,setCartMode,selectedStore,setSelectedStore,editCartItem,cartReady,cartError,refreshCart}=useStore();
  const [preview,setPreview]=useState(false);const [confirmClear,setConfirmClear]=useState(false),[changed,setChanged]=useState(false);
@@ -47,15 +48,8 @@ export function Cart({browse,openProduct}:{browse:()=>void;openProduct?:(p:Produ
  function quantity(id:string,value:number){LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);setCartQuantity(id,value);}
  if(!cartReady)return <Label muted>Loading your cart…</Label>;
  if(cartError)return <Empty title="Could not load your cart" body={cartError} action="Try again" onPress={()=>{void refreshCart();}}/>;
- const liveSection=<View style={[ui.card,{gap:10,marginBottom:16}]}>
-  <Heading>Retailer cart</Heading><Label muted>{shoppingLocation?.label} · {shoppingLocation?.postcode} · Private session cart</Label>
-  {liveCart.lines.map(item=><View key={item.id} style={{borderTopWidth:1,borderColor:C.line,paddingVertical:10,gap:4}}>
-    <Label style={{fontWeight:'700'}}>{item.title}</Label><Label>{item.pack} · {item.retailer==='instamart'?'Swiggy Instamart':item.retailer==='blinkit'?'Blinkit':'Zepto'} · {item.quantity} pack(s)</Label>
-    <Label>{Date.parse(item.freshUntil)>Date.now()?money(item.priceMinor/100)+' each · fetched '+new Date(item.fetchedAt).toLocaleTimeString():'Offer expired · refresh before using this price'}</Label>
-    <View style={ui.row}>{[[-1,'Decrease'],[1,'Increase'],[0,'Remove']] .map(([delta,title])=><Pressable accessibilityRole="button" key={title} onPress={()=>void liveCart.quantity(item.id,delta===0?0:item.quantity+Number(delta)).catch(e=>toast(e.message))} style={{padding:10}}><Label>{title}</Label></Pressable>)}</View>
-  </View>)}
-  <Label muted>Session items expire after 30 minutes of cart inactivity. Fees are unknown.</Label>
- </View>;
+ const liveSection=<RetailerBasket lines={liveCart.lines} place={[shoppingLocation?.label,shoppingLocation?.postcode].filter(Boolean).join(' · ')}
+  change={liveCart.quantity} onError={toast}/>;
  if(!lines.length&&!selected.length&&liveCart.lines.length)return liveSection;
  if(!lines.length&&!selected.length&&liveCart.error)return <Label>{liveCart.error}</Label>;
  if(!lines.length&&!selected.length)return <Empty title="Your smarter basket starts here" body="Add products from search, comparisons or saved finds. Your cart is kept separately for each delivery location." action="Find essentials" onPress={browse}/>;

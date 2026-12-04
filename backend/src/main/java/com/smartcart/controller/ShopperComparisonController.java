@@ -23,7 +23,7 @@ class ShopperComparisonController {
     record Selection(@NotBlank @Size(max=150) String query, @NotNull Double latitude, @NotNull Double longitude,
                      @Pattern(regexp="[1-9][0-9]{5}") String postcode,
                      @Size(min=1,max=3) List<@NotNull @Pattern(regexp="blinkit|zepto|instamart") String> retailers) {}
-    record Preview(UUID id, Selection selection, QuickCommerceProvider.ComparisonQuote quote, int maximumCredits, Instant expiresAt) {}
+    record Preview(UUID id, Selection selection, QuickCommerceProvider.ComparisonQuote quote, int maximumCredits, Instant expiresAt, boolean refresh) {}
     record Confirmation(@NotNull UUID id, boolean approved) {}
     record Progress(UUID id, List<QuickCommerceProvider.ComparisonRow> rows, boolean done,
                     QuickCommerceProvider.ComparisonBilling billing, String error) {}
@@ -39,6 +39,11 @@ class ShopperComparisonController {
         synchronized void finish(QuickCommerceProvider.ComparisonBilling result,String message) { billing=result; error=message; done=true; }
         synchronized Progress progress() { return new Progress(preview.id(), List.copyOf(rows.values()),done,billing,error); }
     }
+    @org.springframework.beans.factory.annotation.Autowired private com.smartcart.service.SavedRetailerSearches savedSearches;
+    private void checkSaved(Selection s){
+        if(savedSearches!=null && s.retailers().stream().anyMatch(r->savedSearches.reusedToday(s.postcode(),s.latitude(),s.longitude(),s.query(),r)))
+            throw new ApiException(HttpStatus.CONFLICT,"Today's results are already saved. Reopen the comparison to see them.");
+    }
     private final ShoppingPositions positions;
     private final QuickCommerceProvider provider;
     private final Map<UUID,Job> jobs = new ConcurrentHashMap<>();
@@ -51,6 +56,13 @@ class ShopperComparisonController {
     }
     @PreDestroy void close() { runner.shutdown(); expiry.shutdownNow(); }
     record CachedRow(UUID jobId, Instant expiresAt, QuickCommerceProvider.ComparisonRow row) {}
+    record ReceiptInput(@Valid @NotNull Selection selection,@NotBlank @Size(max=750000) String receipt) {}
+    @PostMapping("/read-receipt")
+    ResponseEntity<QuickCommerceProvider.RecordedListings> readReceipt(@AuthenticationPrincipal Jwt jwt,@Valid @RequestBody ReceiptInput input){
+        var s=input.selection();
+        positions.require(jwt.getSubject(),s.latitude(),s.longitude(),s.postcode());
+        return response(QuickCommerceProvider.readReceipt(input.receipt(),s.query(),s.latitude(),s.longitude(),s.postcode()));
+    }
 
     @PostMapping("/cached")
     ResponseEntity<List<CachedRow>> cached(@AuthenticationPrincipal Jwt jwt,@RequestBody @Valid Selection input) {
@@ -80,15 +92,25 @@ class ShopperComparisonController {
     }
     @PostMapping("/prepare")
     ResponseEntity<Preview> prepare(@AuthenticationPrincipal Jwt jwt,@RequestBody @Valid Selection input) {
+        return prepare(jwt,input,false);
+    }
+    @PostMapping("/prepare-refresh")
+    ResponseEntity<Preview> prepareRefresh(@AuthenticationPrincipal Jwt jwt,@RequestBody @Valid Selection input) {
+        return prepare(jwt,input,true);
+    }
+    private ResponseEntity<Preview> prepare(Jwt jwt,Selection input,boolean refresh) {
         String owner=jwt.getSubject();
         String query=ControlledPilot.discoveryQuery(input.query());
         positions.require(owner,input.latitude(),input.longitude(),input.postcode());
         // Older clients omitted retailers when requesting the full comparison.
         var retailers=input.retailers()==null?QuickCommerceProvider.RETAILERS:List.copyOf(input.retailers());
         var selection=new Selection(query,input.latitude(),input.longitude(),input.postcode(),retailers);
-        if(!cachedRows(owner,selection).isEmpty())throw new ApiException(HttpStatus.CONFLICT,"Products are already available. Reopen the search to load them without another charge.");
+        if(!refresh){
+            checkSaved(selection);
+            if(!cachedRows(owner,selection).isEmpty())throw new ApiException(HttpStatus.CONFLICT,"Products are already available. Reopen the search to load them without another charge.");
+        }
         var quote=provider.quoteComparison(query,input.latitude(),input.longitude(),input.postcode(),retailers);
-        var preview=new Preview(quote.blocker()==null?UUID.randomUUID():null, selection,quote,retailers.size(),Instant.now().plusSeconds(120));
+        var preview=new Preview(quote.blocker()==null?UUID.randomUUID():null, selection,quote,retailers.size(),Instant.now().plusSeconds(120),refresh);
         if (preview.id()!=null) {
             synchronized (jobs) {
                 if (jobs.size()>=1024) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"Comparison preview capacity reached.");
@@ -106,13 +128,23 @@ class ShopperComparisonController {
                 throw new ApiException(HttpStatus.CONFLICT,"This comparison needs a new preview and confirmation.");
             var s=job.preview.selection();
             positions.require(job.owner,s.latitude(),s.longitude(),s.postcode());
+            if(!job.preview.refresh())checkSaved(s);
             job.started=true;
             try {
                 runner.execute(()->{
                     try {
                         positions.require(job.owner,s.latitude(),s.longitude(),s.postcode());
                         job.finish(provider.compareConfirmed(s.query(),s.latitude(),s.longitude(),s.postcode(),
-                            s.retailers(),job.preview.quote(),job::publish),null);
+                            s.retailers(),job.preview.quote(),row->{
+                                try{
+                                    if(savedSearches!=null && row.result()!=null)
+                                        savedSearches.saveResult(s.postcode(),s.latitude(),s.longitude(),s.query(),row.retailer(),row.result());
+                                }
+                                catch(RuntimeException failure){
+                                    org.slf4j.LoggerFactory.getLogger(ShopperComparisonController.class).warn("RS Store comparison update unavailable.");
+                                }
+                                job.publish(row);
+                            }),null);
                     } catch (ApiException failure) { job.finish(null,failure.getMessage()); }
                     catch (RuntimeException failure) { job.finish(null,"Comparison outcome unavailable. Check billing before searching again."); }
                 });
@@ -123,11 +155,13 @@ class ShopperComparisonController {
     @GetMapping("/{id}")
     ResponseEntity<Progress> progress(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id) { return response(owned(jwt,id).progress()); }
     record Place(@NotNull Double latitude,@NotNull Double longitude,@Pattern(regexp="[1-9][0-9]{5}") String postcode) {}
-    record Pick(@NotBlank @Pattern(regexp="blinkit|zepto|instamart") String retailer,@NotBlank @Size(max=150) String nativeId) {}
+    record Pick(@NotBlank @Pattern(regexp="blinkit|zepto|instamart") String retailer,@NotBlank @Size(max=150) String nativeId,String pack) {
+        Pick(String retailer,String nativeId){this(retailer,nativeId,null);}
+    }
     record Change(@NotNull @Valid Place place,@NotNull UUID lineId,@Min(0) @Max(99) int quantity) {}
     record CartLine(UUID id,String retailer,String nativeId,String title,String brand,String pack,long priceMinor,
-                    String imageUrl,Integer stock,int quantity,Instant fetchedAt,Instant freshUntil) {
-        CartLine quantity(int value) {return new CartLine(id,retailer,nativeId,title,brand,pack,priceMinor,imageUrl,stock,value,fetchedAt,freshUntil);}
+                    String imageUrl,String productUrl,Integer stock,int quantity,Instant fetchedAt,Instant freshUntil) {
+        CartLine quantity(int value) {return new CartLine(id,retailer,nativeId,title,brand,pack,priceMinor,imageUrl,productUrl,stock,value,fetchedAt,freshUntil);}
     }
     private record BasketKey(String owner,Place place) {}
     private static final class Basket {
@@ -155,21 +189,25 @@ class ShopperComparisonController {
         if(receipt==null||receipt.result()==null||!receipt.result().freshUntil().isAfter(Instant.now()))
             throw new ApiException(HttpStatus.CONFLICT,"This listing has expired or is unavailable.");
         var result=receipt.result();
-        var item=result.products().stream().filter(p->p.nativeId().equals(pick.nativeId())).findFirst().orElse(null);
+        var matches=result.products().stream().filter(p->p.nativeId().equals(pick.nativeId()) &&
+            (pick.pack()==null || pick.pack().equals(p.pack()))).toList();
+        if(matches.size()>1) throw new ApiException(HttpStatus.CONFLICT,"Select the exact retailer pack before adding this listing.");
+        var item=matches.isEmpty()?null:matches.get(0);
         if(item==null||!Boolean.TRUE.equals(item.available())||item.priceMinor()==null||!"INR".equals(item.currency()))
             throw new ApiException(HttpStatus.CONFLICT,"A current available listing with a confirmed price is required.");
         synchronized(baskets){
             pruneBaskets();
             if(!baskets.containsKey(key)&&baskets.size()>=1024)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"Cart capacity reached.");
             var b=baskets.computeIfAbsent(key,k->new Basket());
-            var prior=b.lines.values().stream().filter(l->l.nativeId().equals(pick.nativeId())&&l.retailer().equals(pick.retailer())).findFirst().orElse(null);
-            if(prior!=null&&(!Objects.equals(prior.title(),item.title())||!Objects.equals(prior.pack(),item.pack())||!Objects.equals(prior.brand(),item.brand())))
+            var prior=b.lines.values().stream().filter(l->l.nativeId().equals(pick.nativeId())&&l.retailer().equals(pick.retailer())
+                &&Objects.equals(l.pack(),item.pack())).findFirst().orElse(null);
+            if(prior!=null&&(!Objects.equals(prior.title(),item.title())||!Objects.equals(prior.brand(),item.brand())))
                 throw new ApiException(HttpStatus.CONFLICT,"Listing identity changed. Remove the previous pack before adding this listing.");
             int qty=prior==null?1:prior.quantity()+1;
             checkQuantity(qty,item.inventory());
             if(prior==null&&b.lines.size()>=100)throw ApiException.bad("This basket is full.");
             var line=new CartLine(prior==null?UUID.randomUUID():prior.id(),pick.retailer(),pick.nativeId(),item.title(),item.brand(),item.pack(),
-                item.priceMinor(),item.imageUrl(),item.inventory(),qty,result.fetchedAt(),result.freshUntil());
+                item.priceMinor(),item.imageUrl(),item.productUrl(),item.inventory(),qty,result.fetchedAt(),result.freshUntil());
             b.lines.put(line.id(),line);b.until=Instant.now().plusSeconds(1800);
             return response(List.copyOf(b.lines.values()));
         }

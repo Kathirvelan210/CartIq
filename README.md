@@ -4,7 +4,7 @@
 
 Double-click **Start-CartIQ.bat** in the project folder. It reuses running services, builds the Expo web frontend if the local export is missing, and opens [CartIQ](http://localhost:8092/) once the Spring backend is healthy. For a terminal-only readiness check and startup, use `Start-CartIQ.bat -NoBrowser`. The existing local launchers require Node.js, installed project dependencies (`npm ci`), Java 17+ and Maven with the project dependencies cached. The optional recipe service also needs its configured Python virtual environment.
 
-On a cold start, the backend window asks for the verified QuickCommerce dashboard balance to enable shopping. Press Enter to leave live shopping off. Choose whether to enable AI recipes. If enabled, the existing recipe launcher can prompt for the Gemini key separately. Leave the backend window running. The database is the local H2 file under `backend/.runtime`.
+On the first start, enter **Y** to enable retailer comparison using the settled ledger or **N** to turn it off. The launcher remembers this choice for your Windows account. To change it, stop the backend and run `Start-CartIQ.bat -Shopping On` or `Start-CartIQ.bat -Shopping Off`. Each paid search still requires confirmation. Choose whether to enable AI recipes. If enabled, the existing recipe launcher can prompt for the Gemini key separately. Leave the backend window running. The database is the local H2 file under `backend/.runtime`.
 
 ## Change the QuickCommerceAPI key used by CartIQ
 

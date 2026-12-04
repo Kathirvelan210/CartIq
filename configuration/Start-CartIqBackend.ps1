@@ -3,6 +3,7 @@ param(
     [switch] $CheckOnly,
     [switch] $SaveQuickCommerceKey,
     [switch] $ChangeQuickCommerceKey,
+    [switch] $ReadKeyFromStdin,
     [switch] $EnableQuickCommerce,
     [switch] $GoogleGeocodingDemo,
     [switch] $LocalGemini,
@@ -13,12 +14,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ReadKeyFromStdin) { $env:PSModulePath = Join-Path $PSHOME 'Modules' }
+$loadedStoreSettings = @()
 $existingKey = [Environment]::GetEnvironmentVariable('QUICKCOMMERCE_API_KEY', 'Process')
 $existingGeocoderProvider = $env:CARTIQ_GEOCODER_PROVIDER
 $existingGoogleKey = $env:CARTIQ_GOOGLE_GEOCODING_API_KEY
 $backendDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'backend'
 $secretPath = Join-Path $backendDirectory '.env.local'
-if ($ChangeQuickCommerceKey -and $PSBoundParameters.Count -ne 1) {
+if ($ReadKeyFromStdin -and !$ChangeQuickCommerceKey) { throw 'Select key replacement for noninteractive input.' }
+if ($ChangeQuickCommerceKey -and $PSBoundParameters.Count -ne (1 + [int]$ReadKeyFromStdin.IsPresent)) {
     throw 'Run -ChangeQuickCommerceKey by itself.'
 }
 if ($LocalGemini -and ($SaveQuickCommerceKey -or $GoogleGeocodingDemo -or
@@ -69,7 +73,8 @@ function Save-QuickCommerceKey([Security.SecureString] $secret, [switch] $Replac
 $secret = $null
 try {
     if ($ChangeQuickCommerceKey) {
-        $secret = Read-Host 'Enter the QuickCommerceAPI key to use locally (hidden)' -AsSecureString
+        $secret = if ($ReadKeyFromStdin) { ConvertTo-SecureString ([Console]::In.ReadLine()) -AsPlainText -Force }
+                  else { Read-Host 'Enter the QuickCommerceAPI key to use locally (hidden)' -AsSecureString }
         Save-QuickCommerceKey $secret -Replace
         'QuickCommerceAPI key saved for this Windows account. Restart the local backend to load it.'
         return
@@ -80,7 +85,7 @@ try {
         } else { ConvertTo-SecureString -String $existingKey -AsPlainText -Force }
         try { Save-QuickCommerceKey $entered } finally { $entered.Dispose() }
     }
-    if ((!$LocalGemini -or $EnableQuickCommerce) -and !$GoogleGeocodingDemo -and ($SaveQuickCommerceKey -or [string]::IsNullOrWhiteSpace($existingKey)) -and
+    if ((!$LocalGemini -or $EnableQuickCommerce) -and !$GoogleGeocodingDemo -and
         (Test-Path -LiteralPath $secretPath -PathType Leaf)) {
         $secret = Read-QuickCommerceKey
     }
@@ -115,6 +120,19 @@ try {
         }
     }
 
+    foreach ($group in 'Owner','Razorpay') {
+        $file = Join-Path $env:LOCALAPPDATA "CartIQ/rs-$group.dpapi.json"
+        if (!(Test-Path -LiteralPath $file)) { continue }
+        $settings = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+        $names = if ($group -eq 'Owner') { 'RS_SUPER_ADMIN_EMAIL','RS_SUPER_ADMIN_PASSWORD' } else { 'RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET','RAZORPAY_WEBHOOK_SECRET' }
+        foreach ($name in $names) {
+            if ([Environment]::GetEnvironmentVariable($name)) { continue }
+            $sealed = ConvertTo-SecureString $settings.$name
+            $value = [Net.NetworkCredential]::new('', $sealed).Password
+            [Environment]::SetEnvironmentVariable($name,$value,'Process')
+            $loadedStoreSettings += $name
+        }
+    }
     $maven = (Get-Command mvn.cmd -CommandType Application).Source
     [string[]] $mavenFlags = if (!$OnlineMaven) { @('-o') } else { @() }
     $databaseName = if ($GoogleGeocodingDemo) { 'geocoding-demo' } else { 'smartcart' }
@@ -147,6 +165,7 @@ try {
         Pop-Location
     }
 } finally {
+    foreach ($name in $loadedStoreSettings) { [Environment]::SetEnvironmentVariable($name,$null,'Process') }
     if ($null -ne $secret) { $secret.Dispose() }
     [Environment]::SetEnvironmentVariable('QUICKCOMMERCE_API_KEY', $existingKey, 'Process')
     if ($GoogleGeocodingDemo) {

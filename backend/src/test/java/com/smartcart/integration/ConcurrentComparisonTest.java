@@ -17,6 +17,23 @@ import static org.junit.jupiter.api.Assertions.*;
 class ConcurrentComparisonTest {
     @TempDir Path directory;
 
+    @Test void configuredReserveLimitsBothSingleAndConcurrentSearchesAfterRestart() throws Exception {
+        var path=directory.resolve("reserve");
+        Files.writeString(path,"cartiq-qc-budget-v1\n27\nsettled\n");
+        Files.writeString(directory.resolve("reserve.credit-floor"),"25");
+        var budget=new QuickCommerceBudget(path,27);
+        assertEquals(2,budget.inspect().allowance());
+        var keys=List.of("a".repeat(64),"b".repeat(64),"c".repeat(64));
+        assertThrows(com.smartcart.exception.ApiException.class,()->budget.spendComparison(keys,27,start->fail("Exceeded floor")));
+        budget.spend(keys.get(0),remaining->remaining);
+        budget.spend(keys.get(1),remaining->remaining);
+        var restarted=new QuickCommerceBudget(path,25);
+        assertEquals(0,restarted.inspect().allowance());
+        assertThrows(com.smartcart.exception.ApiException.class,()->restarted.spend(keys.get(2),remaining->fail("Exceeded floor")));
+        Files.writeString(directory.resolve("reserve.credit-floor"),"-1");
+        assertThrows(com.smartcart.exception.ApiException.class,restarted::inspect);
+    }
+
     @Test void floorAndExistingSingleAttemptPreventEveryLegFromDispatching() throws Exception {
         var path=directory.resolve("limits");
         var ids=List.of("a".repeat(64),"b".repeat(64),"c".repeat(64));
@@ -39,6 +56,21 @@ class ConcurrentComparisonTest {
         assertThrows(com.smartcart.exception.ApiException.class,
             () -> budget.spendComparison(ids, 85, start -> fail("Unexpected dispatch")));
         assertEquals(ledger.toString(), Files.readString(path));
+    }
+
+    @Test void unlimitedAttemptsCanUseTheLastCreditWithHistoryBeyondTheOriginalCap() throws Exception {
+        var path = directory.resolve("uncapped");
+        var ledger = new StringBuilder("cartiq-qc-budget-v1\n1\nsettled\n");
+        for (int i=0; i<100; i++) ledger.append("%064x%n".formatted(i));
+        Files.writeString(path,ledger);
+        Files.writeString(directory.resolve("uncapped.attempt-limit"),"unlimited");
+        var budget = new QuickCommerceBudget(path,1);
+        assertEquals(1,budget.inspect().allowance());
+        budget.spend("a".repeat(64), remaining -> remaining);
+        var restarted = new QuickCommerceBudget(path,0);
+        assertEquals(101,restarted.inspect().attempts().size());
+        assertEquals(0,restarted.inspect().allowance());
+        assertThrows(com.smartcart.exception.ApiException.class,()->restarted.spend("b".repeat(64),r->fail("No credits left")));
     }
 
     @Test void extensionPreservesHistoryAndIsExhaustedAcrossRestarts() throws Exception {

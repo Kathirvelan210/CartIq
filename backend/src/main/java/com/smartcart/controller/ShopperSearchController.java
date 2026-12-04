@@ -44,6 +44,7 @@ class ShopperSearchController {
 
     private final ShoppingPositions positions;
     private final QuickCommerceProvider provider;
+    @org.springframework.beans.factory.annotation.Autowired private com.smartcart.service.SavedRetailerSearches savedSearches;
 
     ShopperSearchController(ShoppingPositions positions,QuickCommerceProvider provider){
         this.positions=positions;this.provider=provider;
@@ -59,6 +60,8 @@ class ShopperSearchController {
         var owner=jwt.getSubject();
         var term=ControlledPilot.discoveryQuery(request.query());
         positions.require(owner,request.latitude(),request.longitude(),request.postcode());
+        if(savedSearches!=null && savedSearches.reusedToday(request.postcode(),request.latitude(),request.longitude(),term,request.retailer()))
+            throw new ApiException(HttpStatus.CONFLICT,"Today's prices are already saved on the product comparison screen.");
         int balance=provider.previewSearch(request.retailer(),term,request.latitude(),request.longitude(),request.postcode());
         var now=Instant.now();
         var preview=new Preview(UUID.randomUUID(),new Selection(term,request.retailer(),request.latitude(),request.longitude(),request.postcode()),balance,1,now.plusSeconds(300));
@@ -81,9 +84,15 @@ class ShopperSearchController {
         }
         var s=preview.selection();
         positions.require(owner,s.latitude(),s.longitude(),s.postcode());
+        if(savedSearches!=null && savedSearches.reusedToday(s.postcode(),s.latitude(),s.longitude(),s.query(),s.retailer()))
+            throw new ApiException(HttpStatus.CONFLICT,"Today's prices are already saved on the product comparison screen.");
         long start=System.nanoTime();
         try {
             var result=QuickCommerceProvider.withPilotPermit(()->provider.search(s.retailer(),s.query(),s.latitude(),s.longitude(),s.postcode()));
+            if(savedSearches!=null){
+                try{savedSearches.saveResult(s.postcode(),s.latitude(),s.longitude(),s.query(),s.retailer(),result);}
+                catch(RuntimeException e){org.slf4j.LoggerFactory.getLogger(getClass()).warn("Could not save retailer comparison prices.");}
+            }
             var receipt = new Receipt(s.retailer(),result.products().isEmpty()?"NO_RESULTS":"SUCCESS",result,result.upstreamStatus(),
                 result.requestId(),"CHARGED_SETTLED",null,(System.nanoTime()-start)/1_000_000);
             synchronized(receipts) {

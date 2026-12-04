@@ -58,6 +58,8 @@ test('restart preserves the saved place and original fix time even after it expi
  const fix=deviceSelection({...point,accuracy:2000,androidPrecision:'coarse',timestamp:Date.now()});
  const settings=serializeLocationSettings({selected:fix,places:[fix],consent:'declined'});
  assert.deepEqual(readLocationSettings(settings).selected,fix);
+ const withPin={...fix,postcode:'641008'};
+ assert.deepEqual(readLocationSettings(serializeLocationSettings({selected:withPin,places:[withPin],consent:null})).selected,withPin);
  const old={...fix,timestamp:Date.now()-901000};
  assert.deepEqual(readLocationSettings(serializeLocationSettings({selected:old,places:[old],consent:'declined'})),
   {selected:old,places:[old],consent:'declined'});
@@ -76,7 +78,8 @@ test('a browser timeout allows one device fallback and keeps its reported accura
 
 test('manual delivery coordinates survive reload without being labelled a sensor fix',async()=>{
  const {manualSelection}=await import('../src/services/shopping-location');
- const place=manualSelection(' -33.5 ','0','Work');
+ assert.throws(()=>manualSelection(' -33.5 ','0','Work'));
+ const place=manualSelection(' -33.5 ','0','Work','641008');
  assert.deepEqual(readLocationSettings(serializeLocationSettings({selected:place,places:[place],consent:null})).selected,place);
  assert.equal(place.source,'manual');assert.equal(place.verified,false);
  for(const [lat,lon] of [['','0'],['1',' '],['Infinity','0'],['91','0'],['0','-181'],['0xAB','1']] as const)

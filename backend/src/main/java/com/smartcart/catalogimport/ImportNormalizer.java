@@ -14,7 +14,7 @@ public final class ImportNormalizer {
  public record Product(String name,String brand,String pack,BigDecimal amount,String unit,String image){}
  public record Pack(BigDecimal amount,String unit){}
  public record LabelData(String ingredients,String nutritionBasis,Map<String,BigDecimal> nutritionPer100){}
- private static final Pattern PACK=Pattern.compile("(?i)^([0-9]+(?:[.,][0-9]+)?)\\s*(kg|g|ml|l|litres?|liters?|pieces?|pcs)$");
+ private static final Pattern PACK=Pattern.compile("(?i)^([0-9]+(?:[.,][0-9]+)?)\\s*(kg|g|ml|l|litres?|liters?|pieces?|pcs?)$");
  private static final List<String> NUTRIENTS=List.of("energy-kcal","energy-kj","fat","saturated-fat",
   "carbohydrates","sugars","fiber","proteins","salt","sodium");
  private static final Map<String,String> CATEGORY_TAGS=Map.ofEntries(
@@ -41,7 +41,7 @@ public final class ImportNormalizer {
   if(!m.matches())throw ApiException.bad("Use a supported pack size, such as 500 g, 1 litre or 6 pieces.");
   BigDecimal amount=new BigDecimal(m.group(1).replace(',','.'));String unit=m.group(2).toLowerCase(Locale.ROOT);
   if(unit.equals("kg")||unit.startsWith("l"))amount=amount.multiply(BigDecimal.valueOf(1000));
-  unit=unit.equals("kg")?"g":unit.startsWith("l")?"ml":unit.startsWith("piece")||unit.equals("pcs")?"piece":unit;
+  unit=unit.equals("kg")?"g":unit.startsWith("l")?"ml":unit.startsWith("piece")||unit.startsWith("pc")?"piece":unit;
   int precision=unit.equals("piece")?0:3;
   if(amount.signum()<=0||amount.compareTo(new BigDecimal("999999999.999"))>0||amount.stripTrailingZeros().scale()>precision)throw ApiException.bad("Unsupported pack amount.");
   return new Pack(amount,unit);

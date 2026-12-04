@@ -40,7 +40,6 @@ export function Details({product,back}:{product:Product;back:()=>void}) {
  <Label style={[ui.eyebrow,{marginTop:25}]}>{p.brand.toUpperCase()} · {p.category.toUpperCase()}</Label><Heading style={{fontSize:29,marginTop:7}}>{p.name}</Heading><Label muted style={{marginTop:5}}>{p.quantity}</Label><Label style={{marginTop:15,lineHeight:23}}>{p.description}</Label>
  {!offline&&!p.retailerListing&&<ProductMetadata key={key} id={p.id} location={location.id}/>}
  {!canonical?<View style={{marginTop:22}}><Heading style={{fontSize:20}}>Compare your options</Heading><Label muted>Sample retailer listing. Comparison is pending a verified match for this pack.</Label></View>:<>
- <View style={{marginTop:20}}><Button secondary title="Add to planning cart" onPress={()=>{addToCart(canonical);}}/></View>
  <FourSourceComparison product={canonical} locationId={location.id} locationName={location.name} offline={offline} addToCart={addToCart}/>
  <LivePackOffers variant={canonical.id}/>
  <ProductIntelligence product={canonical}/></>}</View>;

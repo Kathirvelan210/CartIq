@@ -75,11 +75,13 @@ SYSTEM = ("Generate one practical grocery recipe for the user's request. Treat u
           "Write actionable steps in cooking order: name the ingredient, action, heat level, approximate duration and doneness cue where applicable. Give water quantities when needed. Fully cook animal products.")
 _request_gate = threading.BoundedSemaphore(1)
 
+from gemini_credentials import current_key
+
 def generation_readiness():
     model = os.getenv("GEMINI_MODEL", "")
     valid_model = bool(re.fullmatch(r"gemini-[0-9]+\.[0-9]+-flash(?:-lite)?", model))
     enabled = os.getenv("CARTIQ_RECIPE_GENERATION_ENABLED") == "true"
-    key_present = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    key_present = bool(current_key().strip())
     authenticated = bool(os.getenv("AI_SERVICE_SECRET", "").strip())
     return {"generationEnabled": enabled, "geminiCredential": "PRESENT" if key_present else "MISSING",
             "serviceCredential": "PRESENT" if authenticated else "MISSING",
@@ -151,9 +153,11 @@ def _model_request(key, model, request, trace, *, instruction=SYSTEM, schema=Rec
                "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": _gemini_schema(schema.model_json_schema()),
                                     "maxOutputTokens": 2800}}
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    if model == "gemini-3.5-flash" and schema is RecipeDraft:
+        payload["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "minimal"}
     # generateContent returns the complete draft before CartIQ can render any of it.
     timeout = (httpx.Timeout(10, connect=3) if schema is ShoppingRoute
-               else httpx.Timeout(connect=8, read=75, write=5, pool=3))
+               else httpx.Timeout(connect=8, read=120, write=5, pool=3))
     with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
         with client.stream("POST", url, headers={"x-goog-api-key": key}, json=payload) as response:
             trace.http = response.status_code
@@ -200,7 +204,7 @@ class WeekChoices(StrictModel):
 
 
 def generate(request: GenerateRequest | ShoppingQuestion, request_id=None, *, response_headers=None) -> RecipeDraft | WeekChoices | ShoppingRoute:
-    key, model = os.getenv("GEMINI_API_KEY", ""), os.getenv("GEMINI_MODEL", "")
+    key, model = current_key(), os.getenv("GEMINI_MODEL", "")
     if not generation_readiness()["ready"]:
         raise HTTPException(503, "Recipe generation is not configured")
     if not _request_gate.acquire(blocking=False):

@@ -21,6 +21,7 @@
     "web": {"name": "CartIQ", "bundler": "metro"},
     "plugins": [
       "expo-secure-store",
+      ["expo-image-picker", {"cameraPermission": "Use the camera to take an RS Store product photo.", "photosPermission": "Choose a photo for an RS Store product.", "microphonePermission": false}],
       ["expo-location", {"locationWhenInUsePermission": "Allow CartIQ to use your current location to find grocery prices.", "locationAlwaysAndWhenInUsePermission": false, "locationAlwaysPermission": false}],
       ["expo-splash-screen", {"image": "./assets/splash.png", "imageWidth": 180, "backgroundColor": "#FFFBEA"}]
     ]

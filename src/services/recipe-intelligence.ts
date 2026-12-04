@@ -20,7 +20,7 @@ export type RecipePlan={meals:Meal[];sample:boolean;budgetStatus:'NO_BUDGET'|'OV
  baskets:{retailer:BasketRetailer;complete:boolean;missingIngredients:number;pricedSubtotalMinor:number;estimatedSubtotalMinor:number|null}[]};
 
 const path='/me/recipe-intelligence';
-const generationDeadlineMs=115_000;
+const generationDeadlineMs=160_000;
 const post=(body:unknown)=>({method:'POST',body:JSON.stringify(body)});
 export const recipeIntelligence={
  browse:(filters:RecipeFilter)=>request<RecipeEntry[]>(path+'?'+Object.entries(filters)

@@ -12,7 +12,7 @@ import {comparison} from './services/comparison';
 import {CheckoutRequest,OrderStatus,removeConfirmedItems} from './services/checkout';
 import {workspace} from './services/workspace';
 import {setStorageOwner} from './services/storage-scope';
-import {emptyLocationSettings,locationSettingsKey,readLocationSettings,sameShoppingLocation,serializeLocationSettings,
+import {emptyLocationSettings,isIndianPin,locationSettingsKey,readLocationSettings,sameShoppingLocation,serializeLocationSettings,
  type LocationConsent,type LocationSettings,type SelectedLocation} from './services/shopping-location';
 import {listenForPushUpdates} from './services/push';
 import {logoutPushDevice,registerPushDevice,unregisterPushDevice} from './services/push-device';
@@ -61,7 +61,7 @@ export function Provider({children}:{children:React.ReactNode}){
   const foreground=AppState.addEventListener('change',state=>{if(state==='active')advanceFixClock(n=>n+1);});
   return()=>{clearTimeout(timer);foreground.remove();};
  },[selectedFix,fixClock]);
- const shoppingLocation=selectedFix?.source==='gps'&&(!selectedFix.timestamp||Date.now()-selectedFix.timestamp>=900000)?null:selectedFix;
+ const shoppingLocation=!selectedFix?.postcode||selectedFix.source==='gps'&&(!selectedFix.timestamp||Date.now()-selectedFix.timestamp>=900000)?null:selectedFix;
  const liveCart=useLiveCart(user?.id??null,shoppingLocation);
  useLayoutEffect(()=>{setOfferPosition(user?shoppingLocation:null);return()=>setOfferPosition(null);},[shoppingLocation,user]);
  const toast=useCallback((s:string)=>{setNotice(s);if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>setNotice(''),5000);},[]);
@@ -97,6 +97,7 @@ export function Provider({children}:{children:React.ReactNode}){
   setLocationBook({owner,value,ready:true});
  }
  function chooseShoppingLocation(place:SelectedLocation|null,areaId?:string){
+  if(place&&!isIndianPin(place.postcode??''))return Promise.reject(new Error('Enter a six-digit delivery PIN.'));
   const places=place&&place.provider!=='google-demo'?[place,...shoppingLocations.places.filter(saved=>!sameShoppingLocation(saved,place))].slice(0,8):shoppingLocations.places;
   return saveLocations({...shoppingLocations,selected:place,places,catalogueAreaId:areaId});
  }
@@ -213,26 +214,11 @@ export function Provider({children}:{children:React.ReactNode}){
   return()=>controller.abort();
  },[cart,loading,location.id,products,saved]);
  async function refreshCart(){if(!DEMO&&user){const version=ownerVersion.current;const items=await workspace.cart();if(version===ownerVersion.current)setCart(old=>items.map(item=>{const match=old.find(i=>i.productId===item.productId&&i.locationId===item.locationId&&i.quantity===item.quantity);return match?.selection?{...item,selection:match.selection}:item;}));}}
- function addToCart(product:Product){
-  if(!cartReady||cartError){toast('Open your cart and try loading it again.');return false;}
-  if(!location.id||product.retailerListing){toast('Choose a location and a product from the CartIQ catalogue.');return false;}
-  if(DEMO&&!comparison(product,location.id).best){toast('No sample price is available for this item.');return false;}
-  setPendingProduct(product);return true;
+ function addToCart(_product:Product){
+  toast('Shop RS Store to add a product to your CartIQ cart.');return false;
  }
- async function addBest(product:Product,q:ComparisonQuery,shown:ComparisonResult,choice?:ComparisonOption){
-  if(!cartReady||cartError)throw new Error('Open your cart and try loading it again.');
-  if(DEMO||!(choice||shown.lowestEligible)||shown.quantity!==q.quantity||shown.fulfillment!==q.fulfillment||shown.product.id!==product.id)throw new Error('The comparison changed. Refresh before adding.');
-  const version=ownerVersion.current;
-  const current=await api.compare(product.id,q);
-  if(version!==ownerVersion.current||q.locationId!==activeLocation.current)throw new Error('Your account or location changed. Compare again.');
-  const winner=confirmSelection(current,shown,q,product.id,choice);
-  const item={productId:product.id,locationId:q.locationId,quantity:q.quantity,preferences:defaultPreferences};
-  const savedItem=user?await workspace.saveCart(item):item;
-  if(version!==ownerVersion.current)return;
-  const selection={source:winner.source,sourceId:winner.sourceId,name:winner.name,priceMinor:winner.priceMinor!,totalMinor:winner.totalMinor!,observedAt:winner.observedAt,quantity:q.quantity,fulfillment:q.fulfillment,query:q,deliveryMinor:winner.deliveryMinor,handlingMinor:winner.handlingMinor,minimumMinor:winner.minimumMinor,stockQuantity:winner.stockQuantity,unitPriceMinor:winner.unitPriceMinor,unitLabel:winner.unitLabel,verificationStatus:winner.verificationStatus};
-  if(q.locationId===activeLocation.current)setProducts(items=>items.some(p=>p.id===product.id)?items:[...items,product]);
-  setCart(items=>[...items.filter(i=>i.productId!==item.productId||i.locationId!==item.locationId),{...savedItem,selection}]);
-  toast(choice?'Selected source saved to your cart.':'Best option added to your CartIQ cart.');
+ async function addBest(_product:Product,_query:ComparisonQuery,_shown:ComparisonResult,_choice?:ComparisonOption){
+  throw new Error('Shop RS Store to add a product to your CartIQ cart.');
  }
  function editCartItem(product:Product){setPendingProduct(product);}
  async function savePurchase(quantity:number,preferences:PurchasePreferences){

@@ -21,6 +21,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -62,7 +63,7 @@ public class QuickCommerceProvider {
     public static final List<String> RETAILERS = List.of("blinkit", "zepto", "instamart");
     private final RestClient client;
     private final CloseableHttpClient transport;
-    private final String key;
+    private volatile String key;
     private final boolean enabled;
     private final QuickCommerceBudget budget;
     private final RetailerDiagnostics diagnostics;
@@ -102,7 +103,7 @@ public class QuickCommerceProvider {
                                  RetailerDiagnostics diagnostics,OfferFreshness freshness,
                                  @Value("${QUICKCOMMERCE_PILOT_ENABLED:false}") boolean controlledMode,
                                  @Value("${QUICKCOMMERCE_LEGACY_LOOKUPS_ENABLED:false}") boolean legacyMode) {
-        this.key = key;
+        this.key = QuickCommerceKeyFile.load(key);
         this.enabled = enabled;
         this.diagnostics=diagnostics;
         this.freshness=freshness;
@@ -126,11 +127,12 @@ public class QuickCommerceProvider {
     }
 
     private static CloseableHttpClient transport() {
+        var responseTimeout = Timeout.ofSeconds(45);
         var manager = PoolingHttpClientConnectionManagerBuilder.create()
             .setDefaultConnectionConfig(ConnectionConfig.custom().setConnectTimeout(Timeout.ofSeconds(3))
-                .setSocketTimeout(Timeout.ofSeconds(10)).build()).build();
+                .setSocketTimeout(responseTimeout).build()).build();
         return HttpClients.custom().setConnectionManager(manager)
-            .setDefaultRequestConfig(RequestConfig.custom().setResponseTimeout(Timeout.ofSeconds(10)).build())
+            .setDefaultRequestConfig(RequestConfig.custom().setResponseTimeout(responseTimeout).build())
             .disableAutomaticRetries().disableRedirectHandling().disableCookieManagement().build();
     }
 
@@ -156,7 +158,10 @@ public class QuickCommerceProvider {
     }
     public record Location(double latitude, double longitude, String pincode, String responsePincode) {}
     public record Result(String retailer, Integer creditsRemaining, int upstreamStatus, Location location, List<Product> products,
-                         Instant fetchedAt, String requestId,int freshnessSeconds) {
+                         Instant fetchedAt, String requestId,int freshnessSeconds, int excludedListingCount) {
+        public Result(String retailer,Integer creditsRemaining,int upstreamStatus,Location location,List<Product> products,Instant fetchedAt,String requestId,int freshnessSeconds){
+            this(retailer,creditsRemaining,upstreamStatus,location,products,fetchedAt,requestId,freshnessSeconds,0);
+        }
         public Result(String retailer,int creditsRemaining,int upstreamStatus,Location location,List<Product> products,Instant fetchedAt,String requestId){
             this(retailer,creditsRemaining,upstreamStatus,location,products,fetchedAt,requestId,900);
         }
@@ -264,11 +269,32 @@ public class QuickCommerceProvider {
     }
 
     public boolean configured(){return enabled&&!key.isBlank();}
+    public boolean hasCredential(){return !key.isBlank();}
+
+    public void replaceKey(String candidate) {
+        replaceKey(candidate, QuickCommerceKeyFile::save);
+    }
+
+    void replaceKey(String candidate, java.util.function.Consumer<String> persist) {
+        budget.rotateCredential(() -> checkedBalance(candidate).available(), () -> {
+            persist.accept(candidate);
+            key = candidate;
+        });
+    }
 
     /** The documented account preflight is free of retailer charges and makes no ledger writes. */
     public CreditBalance creditBalance() {
         requireEnabled();
+        return accountBalance();
+    }
 
+    public CreditBalance accountBalance() {
+        String currentKey = key;
+        if (currentKey.isBlank()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Save a QuickCommerceAPI key in API keys to view the balance.");
+        return checkedBalance(currentKey);
+    }
+
+    private CreditBalance checkedBalance(String key) {
         try {
             var response = client.get().uri("/v1/credits").header("X-API-Key", key).retrieve().toEntity(JsonNode.class);
             var body = response.getBody();
@@ -481,21 +507,67 @@ public class QuickCommerceProvider {
         }
         if (batchStart==null) verifyChargedBalance(creditField, creditHeaders, expectedBalance, upstreamStatus, correlationId);
         if (!records.isArray()) throw invalidResponse("listing collection", upstreamStatus,correlationId);
-        var products = new ArrayList<Product>();
-        var ids = new HashSet<String>();
-        for (var record : records) {
-            try {
-                var product = product(record, input.item(), platform, upstreamStatus);
-                if (!ids.add(product.nativeId())) throw invalidResponse("duplicate listing identity", upstreamStatus);
-                products.add(product);
-            }catch(LookupFailure invalid){
-                throw new LookupFailure(invalid.status,invalid.getMessage(),invalid.outcome,false,correlationId,upstreamStatus,
-                    RetailerDiagnostics.Category.ADAPTER_RESPONSE);
-            }
+        ParsedListings parsed;
+        try {
+            parsed = parseListings(records, input.item(), platform, upstreamStatus, batchStart != null);
+        } catch (LookupFailure invalid) {
+            throw new LookupFailure(invalid.status,invalid.getMessage(),invalid.outcome,false,correlationId,upstreamStatus,
+                RetailerDiagnostics.Category.ADAPTER_RESPONSE);
         }
         return new Result(input.retailer(), snapshot, upstreamStatus,
-            new Location(input.lat(), input.lon(), input.pin(), pin), List.copyOf(products), Instant.now(),
-            correlationId,freshness.seconds());
+            new Location(input.lat(), input.lon(), input.pin(), pin), parsed.products(), Instant.now(),
+            correlationId,freshness.seconds(),parsed.excluded());
+    }
+
+    record ParsedListings(List<Product> products, int excluded) {}
+    public record RecordedListings(String retailer,String requestId,List<Product> products,int excludedListingCount) {}
+
+    /** Read an operator-supplied receipt for display only. No dispatch, settlement or cart eligibility. */
+    public static RecordedListings readReceipt(String receipt,String query,double latitude,double longitude,String postcode) {
+        try {
+            var body=JSON.readTree(receipt);
+            if(body==null || !body.isObject()) throw ApiException.bad("Paste a complete retailer search receipt.");
+            var data=body.path("data");
+            var platform=data.path("platform").asText();
+            var retailer=RETAILERS.stream().filter(id->platformMatches(PLATFORMS.get(id),platform)).findFirst();
+            var id=safeRequestId(body.path("request_id").asText());
+            var rows=data.path("products");
+            if(retailer.isEmpty()||id==null||!"success".equals(body.path("status").asText())
+                ||!normalizeQuery(query).equals(normalizeQuery(data.path("query").asText()))
+                ||!coordinate(data,"lat",latitude)||!coordinate(data,"lon",longitude)
+                ||(data.hasNonNull("pincode") && !data.path("pincode").asText().equals(postcode))
+                ||!rows.isArray()||rows.size()>1000||(data.has("failed_platforms") &&
+                (!data.get("failed_platforms").isArray() || !data.get("failed_platforms").isEmpty())))
+                throw ApiException.bad("Choose a successful receipt for this search and delivery location.");
+            var parsed=parseListings(rows,false,PLATFORMS.get(retailer.get()),200,true);
+            return new RecordedListings(retailer.get(),id,parsed.products(),parsed.excluded());
+        } catch (IOException malformed) {
+            throw ApiException.bad("Paste a complete retailer search receipt in JSON format.");
+        }
+    }
+    private record ListingKey(String nativeId, String pack) {
+        static ListingKey of(Product p) {
+            return new ListingKey(p.nativeId(), p.pack() == null ? "" : normalizeQuery(p.pack()));
+        }
+    }
+
+    static ParsedListings parseListings(JsonNode rows, boolean item, String platform, int status, boolean packSelectable) {
+        var products = new ArrayList<Product>();
+        var idCounts = new HashMap<String,Integer>();
+        var packCounts = new HashMap<ListingKey,Integer>();
+        for (var row : rows) {
+            var p = product(row, item, platform, status);
+            if (idCounts.merge(p.nativeId(), 1, Integer::sum) > 1 && (item || !"Swiggy".equals(platform))) {
+                throw invalidResponse("duplicate listing identity", status);
+            }
+            packCounts.merge(ListingKey.of(p), 1, Integer::sum);
+            products.add(p);
+        }
+        // Swiggy can share a native ID across single packs and multipacks. Only
+        // comparison carts select by pack. Native-ID-only consumers need unique IDs.
+        var usable = products.stream().filter(p -> idCounts.get(p.nativeId()) == 1 ||
+            (packSelectable && p.pack() != null && packCounts.get(ListingKey.of(p)) == 1)).toList();
+        return new ParsedListings(usable, products.size() - usable.size());
     }
 
     private static void verifyChargedBalance(JsonNode body, List<String> header, int expected, int upstreamStatus,
@@ -622,8 +694,11 @@ public class QuickCommerceProvider {
     private static Long money(JsonNode row, String field, int upstreamStatus) {
         var value = row.path(field);
         if (value.isMissingNode() || value.isNull()) return null;
-        if (!value.isNumber()) throw invalidResponse("listing price verification", upstreamStatus);
-        BigDecimal amount = value.decimalValue();
+        BigDecimal amount;
+        if (value.isNumber()) amount = value.decimalValue();
+        else if (value.isTextual() && value.textValue().matches("[0-9]{1,19}(?:\\.[0-9]{1,2})?")) {
+            amount = new BigDecimal(value.textValue());
+        } else throw invalidResponse("listing price verification", upstreamStatus);
         if (amount.signum() < 0) throw invalidResponse("listing price verification", upstreamStatus);
         try { return amount.movePointRight(2).longValueExact(); }
         catch (ArithmeticException invalid) { throw invalidResponse("listing price verification", upstreamStatus); }

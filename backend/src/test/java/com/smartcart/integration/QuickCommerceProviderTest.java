@@ -47,6 +47,84 @@ class QuickCommerceProviderTest {
     private final RestClient.Builder client = RestClient.builder().baseUrl("https://example.invalid");
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(client).build();
 
+    @Test void rotationUsesNewHeaderAndUpdatesOnlyTheSettledBalance() throws Exception {
+        Path ledger=directory.resolve("rotate");
+        var provider=provider(ledger,97);
+        String replacement="replacement-fixture";
+        var balance=withSuccess("{\"summary\":{\"total_available\":84}}",MediaType.APPLICATION_JSON);
+        server.expect(header("X-API-Key",replacement)).andRespond(balance);
+        server.expect(header("X-API-Key",replacement)).andRespond(balance);
+        server.expect(header("X-API-Key","invalid-fixture")).andRespond(withStatus(HttpStatus.UNAUTHORIZED));
+        server.expect(header("X-API-Key",replacement)).andRespond(balance);
+        var saved=new java.util.concurrent.atomic.AtomicReference<String>();
+        provider.replaceKey(replacement,saved::set);
+        assertEquals(replacement,saved.get());
+        assertEquals(84,provider.creditBalance().available());
+        assertThrows(ApiException.class,()->provider.replaceKey("invalid-fixture",k->fail("Rejected replacement was persisted")));
+        assertEquals(84,provider.creditBalance().available());
+        assertEquals("84",Files.readAllLines(ledger).get(1));
+        server.verify();
+    }
+
+    @Test void swiggySearchPreservesDistinctPacksAndWithholdsConflictingOffers() throws Exception {
+        var rows = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+            [{"id":1,"name":"Grapes","quantity":"200 g x 2","offer_price":"140","mrp":"155.50"},
+             {"id":1,"name":"Grapes","quantity":"200 g","offer_price":"71"},
+             {"id":2,"name":"Pineapple","quantity":"1 piece","offer_price":"50"},
+             {"id":2,"name":"Pineapple","quantity":"1 Piece","offer_price":"96"},
+             {"id":3,"name":"Guava","quantity":"1 piece","offer_price":60}]
+            """);
+        var parsed = QuickCommerceProvider.parseListings(rows,false,"Swiggy",200,true);
+        assertEquals(2,parsed.excluded());
+        assertEquals(List.of(14000L,7100L,6000L),parsed.products().stream().map(p -> p.priceMinor()).toList());
+        assertEquals(15550L,parsed.products().get(0).mrpMinor());
+        assertNull(parsed.products().get(1).mrpMinor());
+        assertEquals(List.of("3"),QuickCommerceProvider.parseListings(rows,false,"Swiggy",200,false)
+            .products().stream().map(p -> p.nativeId()).toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"-1","1e2","9.001","free","9999999999999999999"})
+    void rejectsInvalidTextualPrice(String price) throws Exception {
+        var rows=new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+            "[{\"id\":1,\"name\":\"Grapes\",\"offer_price\":\""+price+"\"}]");
+        assertThrows(ApiException.class,()->QuickCommerceProvider.parseListings(rows,false,"Swiggy",200,true));
+    }
+
+    @Test @EnabledIfEnvironmentVariable(named="CARTIQ_CAPTURED_SWIGGY_BODY",matches=".+")
+    void replaysProvidedSwiggySearchThroughComparisonWithoutNetwork() throws Exception {
+        var body=Files.readString(Path.of(System.getenv("CARTIQ_CAPTURED_SWIGGY_BODY")));
+        var recorded=QuickCommerceProvider.readReceipt(body,"fruits",10.942972,76.953417,"641008");
+        assertEquals("instamart",recorded.retailer());
+        assertEquals(40,recorded.products().size());
+        var grapes=recorded.products().stream().filter(p->"200 g x 2".equals(p.pack())).findFirst().orElseThrow();
+        assertEquals(2,grapes.normalizedPack().count());
+        assertThrows(ApiException.class,()->QuickCommerceProvider.readReceipt(body,"fruits",11,76.953417,"641008"));
+        assertThrows(ApiException.class,()->QuickCommerceProvider.readReceipt(body,"milk",10.942972,76.953417,"641008"));
+        var provider=provider(75);
+        var json=MediaType.APPLICATION_JSON;
+        server.expect(request->assertEquals("/v1/supported-platforms", request.getURI().getPath()))
+            .andRespond(withSuccess("{\"search\":[\"Swiggy\"]}",json));
+        for (int i=0;i<2;i++) {
+            server.expect(request->assertEquals("/v1/credits", request.getURI().getPath()))
+                .andRespond(withSuccess("{\"summary\":{\"total_available\":75}}",json));
+        }
+        server.expect(queryParam("platform","Swiggy")).andExpect(queryParam("q","fruits"))
+            .andRespond(withSuccess(body,json));
+        server.expect(request->assertEquals("/v1/credits", request.getURI().getPath()))
+            .andRespond(withSuccess("{\"summary\":{\"total_available\":74}}",json));
+        var selected=List.of("instamart");
+        var quote=provider.quoteComparison("fruits",10.942972,76.953417,"641008",selected);
+        var receipts=new java.util.ArrayList<QuickCommerceProvider.ComparisonRow>();
+        provider.compareConfirmed("fruits",10.942972,76.953417,"641008",selected,quote,receipts::add);
+        var row=receipts.get(0);
+        assertEquals(QuickCommerceProvider.Outcome.SUCCESS,row.outcome());
+        assertEquals(40,row.result().products().size());
+        assertEquals(2,row.result().excludedListingCount());
+        assertEquals(6000L,row.result().products().get(0).priceMinor());
+        server.verify();
+    }
+
     @Test void accountBalanceReadsTheProviderWithoutCreatingAReservation() throws Exception {
         var state = directory.resolve("account-preflight");
         var provider = provider(state, 96);

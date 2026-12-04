@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 public final class ProductMatching {
     private static final Pattern WORD_BOUNDARY = Pattern.compile("[^\\p{L}\\p{N}\\p{M}]+");
     private static final Pattern MULTIPACK = Pattern.compile("(?i)^([1-9][0-9]{0,4})\\s*[x×]\\s*(.+)$");
+    private static final Pattern SUFFIX_MULTIPACK = Pattern.compile("(?i)^(.+?)\\s*[x×]\\s*([1-9][0-9]{0,4})$");
     private static final Pattern UNIT_ALIAS = Pattern.compile("(?i)\\s*(gm|gms|ltr|ltrs|grm|mls)\\s*$");
     private static final Set<String> MISSING_LABELS = Set.of("", "n a", "unknown", "unspecified");
 
@@ -227,6 +228,12 @@ public final class ProductMatching {
         if (multi.matches()) {
             count = Integer.parseInt(multi.group(1));
             label = multi.group(2);
+        } else {
+            var suffix = SUFFIX_MULTIPACK.matcher(label);
+            if (suffix.matches()) {
+                label = suffix.group(1);
+                count = Integer.parseInt(suffix.group(2));
+            }
         }
         var alias = UNIT_ALIAS.matcher(label);
         if (alias.find()) {

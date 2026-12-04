@@ -33,9 +33,11 @@ final class QuickCommerceBudget {
         this.initialBalance = initialBalance;
     }
 
-    record State(int balance, boolean pending, Set<String> attempts, Set<String> evidence, int attemptLimit) {
+    record State(int balance, boolean pending, Set<String> attempts, Set<String> evidence, Integer attemptLimit, int creditFloor) {
         int allowance() {
-            return pending || balance <= FLOOR ? 0 : Math.min(attemptLimit - attempts.size(), balance - FLOOR);
+            if (pending || balance <= creditFloor) return 0;
+            int available = balance - creditFloor;
+            return attemptLimit == null ? available : Math.min(attemptLimit - attempts.size(), available);
         }
     }
 
@@ -59,19 +61,19 @@ final class QuickCommerceBudget {
                 }
                 int expectedBalance = state.balance() - 1;
                 // A crash, timeout or unverified response leaves the persisted reservation pending.
-                write(new State(expectedBalance, true, attempts, state.evidence(),state.attemptLimit()));
+                write(new State(expectedBalance, true, attempts, state.evidence(),state.attemptLimit(),state.creditFloor()));
                 T result;
                 try {
                     result = lookup.call(expectedBalance);
                 } catch (QuickCommerceProvider.LookupFailure failure) {
                     if (failure.confirmedNoCharge) {
                         // The provider confirmed the full pre-dispatch balance. Preserve the attempt and fingerprint.
-                        write(new State(state.balance(), false, attempts, evidence(state,fingerprint,failure.providerRequestId,"provider-no-charge"),state.attemptLimit()));
+                        write(new State(state.balance(), false, attempts, evidence(state,fingerprint,failure.providerRequestId,"provider-no-charge"),state.attemptLimit(),state.creditFloor()));
                     }
                     throw failure;
                 }
                 String providerId=result instanceof QuickCommerceProvider.Result response?response.requestId():null;
-                write(new State(expectedBalance, false, attempts, evidence(state,fingerprint,providerId,"provider-charged"),state.attemptLimit()));
+                write(new State(expectedBalance, false, attempts, evidence(state,fingerprint,providerId,"provider-charged"),state.attemptLimit(),state.creditFloor()));
                 return result;
             }
         } catch (OverlappingFileLockException busy) {
@@ -82,6 +84,25 @@ final class QuickCommerceBudget {
     }
 
     record Debit(String fingerprint, String providerId, int credits) {}
+    void rotateCredential(java.util.function.IntSupplier checkBalance, Runnable activate) {
+        try {
+            Files.createDirectories(statePath.getParent());
+            var lockPath = statePath.resolveSibling(statePath.getFileName() + ".lock");
+            try (var channel = FileChannel.open(lockPath, CREATE, WRITE); var lock = channel.tryLock()) {
+                if (lock == null) throw busy();
+                var prior = Files.exists(statePath) ? read() : null;
+                if (prior != null && prior.pending())
+                    throw new ApiException(HttpStatus.CONFLICT,"Settle the pending retailer charge before replacing the key.");
+                int balance = checkBalance.getAsInt();
+                boolean update = prior != null && prior.balance() != balance;
+                if (update) write(new State(balance,false,prior.attempts(),prior.evidence(),prior.attemptLimit(),prior.creditFloor()));
+                try { activate.run(); }
+                catch (RuntimeException failure) { if (update) write(prior); throw failure; }
+                checkpointChecked = true;
+            }
+        } catch (OverlappingFileLockException e) { throw busy(); }
+        catch (IOException e) { throw unavailable(); }
+    }
     record Settlement(int balance, List<Debit> receipts) {}
 
     /** Reserve the whole comparison under the same inter-process lock used by single lookups. */
@@ -97,7 +118,7 @@ final class QuickCommerceBudget {
                 if (!attempts.add(fingerprint)) throw new QuickCommerceProvider.DuplicateLookup();
             }
             int reserved = prior.balance() - fingerprints.size();
-            write(new State(reserved, true, attempts, prior.evidence(),prior.attemptLimit()), fingerprints);
+            write(new State(reserved, true, attempts, prior.evidence(),prior.attemptLimit(),prior.creditFloor()), fingerprints);
             var settlement = dispatch.call(prior.balance());
             if (settlement == null || settlement.receipts().size() != fingerprints.size()) return false;
             int debits = 0;
@@ -118,10 +139,10 @@ final class QuickCommerceBudget {
                 settled.add(prefix+(receipt.credits() == 1 ? "provider-charged" : "provider-no-charge"));
             }
             if (!complete || settlement.balance() != prior.balance() - debits) {
-                write(new State(reserved,true,attempts,provisional,prior.attemptLimit()), fingerprints);
+                write(new State(reserved,true,attempts,provisional,prior.attemptLimit(),prior.creditFloor()), fingerprints);
                 return false;
             }
-            write(new State(settlement.balance(), false, attempts, settled,prior.attemptLimit()));
+            write(new State(settlement.balance(), false, attempts, settled,prior.attemptLimit(),prior.creditFloor()));
             checkpointChecked = true;
             return true;
         } catch (OverlappingFileLockException conflict) {
@@ -143,12 +164,13 @@ final class QuickCommerceBudget {
         try { return read(); } catch (IOException failure) { throw unavailable(); }
     }
 
-    // A local operator can explicitly extend this ledger using an absolute lifetime ceiling.
+    // An explicit "unlimited" policy uses the credit balance without a lifetime attempt ceiling.
     // Reading it never grants a new window on restart or changes past reservations.
-    private int attemptLimit() throws IOException {
+    private Integer attemptLimit() throws IOException {
         Path policy = statePath.resolveSibling(statePath.getFileName() + ".attempt-limit");
         try {
             String value = Files.readString(policy).strip();
+            if ("unlimited".equals(value)) return null;
             if (!value.matches("[1-9][0-9]{0,5}")) throw unavailable();
             int limit = Integer.parseInt(value);
             if (limit < LIMIT) throw unavailable();
@@ -160,9 +182,15 @@ final class QuickCommerceBudget {
 
     private State read() throws IOException {
         try {
-            int limit = attemptLimit();
+            Integer limit = attemptLimit();
+            int floor = FLOOR;
+            try {
+                String policy = Files.readString(statePath.resolveSibling(statePath.getFileName() + ".credit-floor")).strip();
+                if (!policy.matches("0|[1-9][0-9]{0,8}")) throw unavailable();
+                floor = Integer.parseInt(policy);
+            } catch (java.nio.file.NoSuchFileException absent) { /* Existing ledgers default to zero. */ }
             List<String> lines = Files.readAllLines(statePath);
-            if (lines.size() < 3 || lines.size() > 2 * limit + 4
+            if (lines.size() < 3 || (limit != null && lines.size() > 2 * limit + 4)
                 || !Set.of("cartiq-qc-budget-v1", "cartiq-qc-budget-v2","cartiq-qc-batch-pending-v1").contains(lines.get(0))
                 || ("cartiq-qc-batch-pending-v1".equals(lines.get(0)) && !"pending".equals(lines.get(2)))
                 || !Set.of("pending", "settled").contains(lines.get(2))) throw unavailable();
@@ -191,10 +219,10 @@ final class QuickCommerceBudget {
                     || !requestIds.add(fields[2]) || !fields[3].matches("[a-z0-9][a-z0-9-]{0,99}")) throw unavailable();
                 evidence.add(line);
             }
-            if (balance < FLOOR || attempts.size() > limit || !attempts.containsAll(reserved) || !attempts.containsAll(evidencedAttempts)
+            if (balance < FLOOR || (limit != null && attempts.size() > limit) || !attempts.containsAll(reserved) || !attempts.containsAll(evidencedAttempts)
                 || (pending && attempts.size() == evidencedAttempts.size()
                     && evidence.stream().noneMatch(line -> line.endsWith("\tbatch-awaiting-reconciliation")))) throw unavailable();
-            return new State(balance, pending, attempts, evidence, limit);
+            return new State(balance, pending, attempts, evidence, limit, floor);
         } catch (java.nio.file.NoSuchFileException absent) {
             throw unavailable();
         }

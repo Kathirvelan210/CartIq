@@ -4,6 +4,8 @@ import { AdminData, CatalogueMetadata, ComparisonQuery, ComparisonResult, Locati
 import {ApiError,fetchJson,resolveApiUrl} from './api-client';
 import {locationConsentHeaders,type Coordinates,type LocationConsent,type Place,type ShoppingLocation} from './shopping-location';
 const configuredUrl = (process.env.EXPO_PUBLIC_API_URL || '').trim();
+export const wifiGuest = Platform.OS === 'web' && typeof document !== 'undefined' &&
+ !!document.querySelector('meta[name="cartiq-preview"][content="wifi-guest"]');
 // Sample inventory is available only to the automated test runtime.
 export const DEMO = process.env.NODE_ENV === 'test' && !configuredUrl;
 let token: string | null = null;
@@ -14,9 +16,9 @@ export function setOfferPosition(value:ShoppingLocation|null){offerPosition=valu
 const offerPaths=/^\/(?:admin\/retailer-operations\/coverage\?|shopping\/retailers\/offers\/[^/?]+\?|me\/assistant$|me\/shopping-intelligence\/(?:weekly\/(?:preview|assistant(?:\/gemini)?)\?|bulk\/[^/?]+\?|(?:basket|recommendations)\?))/;
 const expiryListeners=new Set<()=>void>();
 export function onSessionExpired(listener:()=>void){expiryListeners.add(listener);return()=>{expiryListeners.delete(listener);};}
-function apiUrl() {
+export function apiUrl() {
  const webOrigin = Platform.OS === 'web' && typeof location !== 'undefined' ? location.origin : undefined;
- return resolveApiUrl(configuredUrl, __DEV__, webOrigin);
+ return resolveApiUrl(configuredUrl, __DEV__, webOrigin, wifiGuest);
 }
 
 function persistToken(value: string | null): Promise<void> {
@@ -55,6 +57,7 @@ function renew(revision: number): Promise<boolean> {
 }
 
 export async function restoreToken() {
+ if (wifiGuest) return null;
  const revision = sessionRevision;
  if (Platform.OS === 'web') {
   await renew(revision);
@@ -67,6 +70,12 @@ export async function restoreToken() {
 
 export async function request<T>(path: string, options: RequestInit = {}, deadline?:number): Promise<T> {
  const url = apiUrl() + path;
+ if (wifiGuest) {
+  const method = options.method ?? 'GET';
+  if (method !== 'GET' && !(method === 'POST' && path === '/rs/comparison'))
+   throw new Error('This Wi-Fi preview is for guest browsing. Sign in on the hosted HTTPS app to use your account.');
+  return fetchJson<T>(url, {...options,credentials:'omit'}, null, deadline);
+ }
  const auth = path.startsWith('/auth/');
  const sentToken = auth && path !== '/auth/logout' ? null : token;
  if(sentToken&&offerPosition&&offerPaths.test(path)){
@@ -110,7 +119,7 @@ export type RetailerProduct = {
  gtin?:string|null;barcode?:string|null;flavour?:string|null;formulation?:string|null;category?:string|null;
 };
 type ListingIdentity={gtin?:string|null;brand:string|null;name:string;pack:string|null;variant?:string|null;formulation?:string|null};
-export type RetailerSearchResult = {retailer:RetailerLookup;creditsRemaining:number|null;products:RetailerProduct[];fetchedAt:string;freshUntil?:string;source?:string;retention?:'TRANSIENT'};
+export type RetailerSearchResult = {retailer:RetailerLookup;creditsRemaining:number|null;products:RetailerProduct[];excludedListingCount?:number;fetchedAt:string;freshUntil?:string;source?:string;retention?:'TRANSIENT'};
 export type RetailerOutcome = 'SUCCESS'|'NO_RESULTS'|'UNAVAILABLE'|'PROVIDER_ERROR'|'TIMEOUT'|'NOT_SUPPORTED'|'NOT_ATTEMPTED';
 export type RetailerComparison = {query:string;paused?:boolean;retailers:{retailer:RetailerLookup;status:'success'|'duplicate'|'error'|'not_attempted';outcome?:RetailerOutcome;result:RetailerSearchResult|null;message:string|null}[]};
 type RetailerLocation = {lat:number;lon:number;pincode?:string};

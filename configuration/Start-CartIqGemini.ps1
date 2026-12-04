@@ -6,6 +6,7 @@ param(
     [ValidateRange(0,2147483647)][int] $VerifiedDashboardBalance,
     [switch] $PromptForExistingKey,
     [switch] $SaveKeyOnly,
+    [switch] $ReadKeyFromStdin,
     [string] $ProtectedKeyFile = (Join-Path $env:LOCALAPPDATA 'CartIQ\gemini-key.dpapi'),
     [string] $Model = $env:GEMINI_MODEL,
     [ValidateRange(1024,65535)][int] $AiPort = 8001,
@@ -13,13 +14,19 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ReadKeyFromStdin) { $env:PSModulePath = Join-Path $PSHOME 'Modules' }
 $protectedVariable = 'CARTIQ_GEMINI_KEY_DPAPI'
 function Save-UserGeminiKey([Security.SecureString]$value) {
     if (!$value -or !$value.Length) { throw 'No key entered. The saved configuration was not changed.' }
-    [Environment]::SetEnvironmentVariable($protectedVariable,(ConvertFrom-SecureString $value),'User')
+    # CartIQ reads this value directly at startup. Writing the user environment registry
+    # avoids waiting for Windows to broadcast a settings change to every desktop window.
+    $registry = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try { $registry.SetValue($protectedVariable,(ConvertFrom-SecureString $value),[Microsoft.Win32.RegistryValueKind]::String) }
+    finally { $registry.Dispose() }
 }
 if ($SaveKeyOnly) {
-    $entered = Read-Host 'Save your Gemini API key for future CartIQ starts (hidden)' -AsSecureString
+    $entered = if ($ReadKeyFromStdin) { ConvertTo-SecureString ([Console]::In.ReadLine()) -AsPlainText -Force }
+               else { Read-Host 'Save your Gemini API key for future CartIQ starts (hidden)' -AsSecureString }
     try { Save-UserGeminiKey $entered } finally { if ($entered) { $entered.Dispose() } }
     Write-Output 'Gemini key saved for this Windows account.'
     return
@@ -28,7 +35,7 @@ $aiDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'ai-service'
 $python = Join-Path $aiDirectory '.venv\Scripts\python.exe'
 if (!(Test-Path -LiteralPath $python)) { throw 'Install the CartIQ AI service virtual environment first.' }
 if ($AiPort -eq $BackendPort) { throw 'Choose different local ports for Spring and FastAPI.' }
-if (!$Model) { $Model = 'gemini-3.5-flash' }
+if (!$Model) { $Model = 'gemini-3.5-flash-lite' }
 if ($Model -cnotmatch '^gemini-[0-9]+\.[0-9]+-flash(?:-lite)?$') { throw 'Invalid Gemini Flash model configuration.' }
 
 if ($WithLocalShopping -and !$PSBoundParameters.ContainsKey('VerifiedDashboardBalance')) {
@@ -44,7 +51,7 @@ function Get-LocalShoppingProcess {
     if ($listener.Count -ne 1 -or $listener[0].LocalAddress -ne '127.0.0.1' -or
         $ownerProcess.Name -ne 'java.exe' -or
         !$ownerProcess.CommandLine.Contains('--spring.profiles.active=local') -or
-        !$ownerProcess.CommandLine.Contains('--smartcart.quickcommerce.enabled=true') -or
+        $ownerProcess.CommandLine -notmatch '--smartcart\.quickcommerce\.enabled=(true|false)(?:\s|"|$)' -or
         !$ownerProcess.CommandLine.Contains('--spring.datasource.url=jdbc:h2:file:./.runtime/smartcart;')) {
         throw 'The backend port is occupied by a different service.'
     }
@@ -89,7 +96,7 @@ $secret = $null
 $ai = $null
 try {
     $saved = [Environment]::GetEnvironmentVariable($protectedVariable,'User')
-    if (!$key -and $saved) {
+    if ($saved) {
         try { $secret = ConvertTo-SecureString -String $saved -ErrorAction Stop }
         catch { throw 'Cannot unlock the saved CartIQ Gemini key. Run Save-Gemini-Key.bat under this Windows account.' }
     } elseif (!$key -and (Test-Path -LiteralPath $ProtectedKeyFile -PathType Leaf)) {
@@ -155,6 +162,10 @@ try {
         $spring.EnvironmentVariables['QUICKCOMMERCE_PILOT_ENABLED']='true'
         $spring.EnvironmentVariables['QUICKCOMMERCE_LEGACY_LOOKUPS_ENABLED']='false'
         if ($env:QUICKCOMMERCE_API_KEY) { $spring.EnvironmentVariables['QUICKCOMMERCE_API_KEY']=$env:QUICKCOMMERCE_API_KEY }
+    }
+    foreach ($setting in 'RS_SUPER_ADMIN_EMAIL','RS_SUPER_ADMIN_PASSWORD','RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET','RAZORPAY_WEBHOOK_SECRET') {
+        $value = [Environment]::GetEnvironmentVariable($setting)
+        if ($value) { $spring.EnvironmentVariables[$setting] = $value }
     }
     $spring.EnvironmentVariables['AI_SERVICE_URL'] = "http://127.0.0.1:$AiPort"
     $spring.EnvironmentVariables['JWT_SECRET'] = if ($env:JWT_SECRET) { $env:JWT_SECRET } else { New-SessionSecret }

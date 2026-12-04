@@ -1,7 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Image,Linking,Pressable,View,useWindowDimensions} from 'react-native';
 import {CompareAllControls} from './CompareAllControls';
-import {PrivateSearchControls} from './PrivateSearchControls';
 import {C} from '../theme';
 import {api,type RetailerLookup,type RetailerProduct,type RetailerSearchResult,type RetailerComparison as Comparison} from '../services/api';
 import {ApiError} from '../services/api-client';
@@ -49,7 +48,6 @@ export function RetailerComparison({query,location,admin,platforms=retailerIds,p
  const [result,setResult]=useState<Comparison|null>(null),[detail,setDetail]=useState<RetailerSearchResult|null>(null);
  const [selected,setSelected]=useState<{retailer:RetailerLookup;item:RetailerProduct;fetchedAt:string}|null>(null);
  const [busy,setBusy]=useState<'search'|'detail'|null>(null),[error,setError]=useState('');
- const [single,setSingle]=useState(false);
  const [chosen,setChosen]=useState<readonly RetailerLookup[]>(platforms);
  const [attempted,setAttempted]=useState<RetailerLookup[]>([]);
  const [paused,setPaused]=useState(false);
@@ -104,16 +102,10 @@ export function RetailerComparison({query,location,admin,platforms=retailerIds,p
  const requested=unattemptedRetailers(chosen,attempted);
  const cost=requested.length===1?'up to 1 credit':`up to ${requested.length} credits`;
 
- if(privateSearch&&!single)return <View style={{gap:15}}>
-  <CompareAllControls query={query} location={location}/>
-  <Pressable accessibilityRole="button" onPress={()=>{setResult(null);setSingle(true);}}><Label muted>Search just one retailer</Label></Pressable>
- </View>;
+ if(privateSearch)return <CompareAllControls query={query} location={location}/>;
  return <View style={[ui.card,{marginTop:16,gap:12}]}>
-  <Heading style={{fontSize:21}}>{privateSearch?'Compare retailer prices':'Live retailer search'}</Heading>
+  <Heading style={{fontSize:21}}>Live retailer search</Heading>
   <Label muted>{query} · {location.label}{location.postcode&&!location.label.includes(location.postcode)?' · '+location.postcode:''}{location.source==='pin'?' · Approximate PIN location':''}</Label>
-  {privateSearch?<>
-  <Pressable accessibilityRole="button" onPress={()=>{setSingle(!single);setResult(null);setSelected(null);setDetail(null);}}><Label muted>{single?'Close single-retailer search':'Search just one retailer'}</Label></Pressable>
-  {single&&<PrivateSearchControls onClear={()=>{setResult(null);setSelected(null);setDetail(null);}} query={query} location={location} onResult={row=>setResult({query,retailers:[row]})}/>}</>:<>
   <View style={[ui.row,{flexWrap:'wrap',gap:8}]}>
    {platforms.map(retailer=>{
     const checked=chosen.includes(retailer),done=attempted.includes(retailer);
@@ -136,7 +128,6 @@ export function RetailerComparison({query,location,admin,platforms=retailerIds,p
      }
     });
    }}/>
-  </>}
   {paused&&<Label muted>Further retailer requests are paused for this search.</Label>}
   {!paused&&attempted.length===platforms.length&&<Label muted>Choose another product to start a fresh search.</Label>}
   {busy==='search'&&<View accessibilityLiveRegion="polite"><Label>Looking up retailer listings…</Label></View>}

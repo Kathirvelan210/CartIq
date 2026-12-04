@@ -40,6 +40,33 @@ def test_auth_and_structured_generation(configured, monkeypatch):
     assert len(calls) == 1 and calls[0][2] == ["Semolina"]
 
 
+def test_key_rotation_checks_access_then_updates_recipe_credentials(configured, monkeypatch):
+    import gemini_credentials as keys
+    saved = []
+    monkeypatch.setattr(keys, "_persist", saved.append)
+    def metadata(url, *, headers, **options):
+        key = headers["x-goog-api-key"]
+        assert url.endswith("/models/gemini-3.5-flash") and key not in url
+        return httpx.Response(403 if key == "bad-fixture" else 200, request=httpx.Request("GET", url),
+                              json={"supportedGenerationMethods": ["generateContent"]})
+    monkeypatch.setattr(keys.httpx, "get", metadata)
+    with TestClient(app) as client:
+        path = "/internal/credentials/gemini"
+        assert client.put(path, json={"key":"new-fixture"}).status_code == 401
+        assert client.put(path, headers=configured, json={"key":"bad-fixture"}).status_code == 400
+        assert not saved
+        result = client.put(path, headers=configured, json={"key":"new-fixture"})
+        assert result.status_code == 204 and not result.content and saved == ["new-fixture"]
+        calls = []
+        def recipe(key, model, request, trace):
+            calls.append(key)
+            return json.dumps(FIXTURE)
+        monkeypatch.setattr(generation, "_model_request", recipe)
+        assert client.post("/recipes/generate", headers=configured, json={"prompt":"Indian breakfast"}).status_code == 200
+        assert calls == ["new-fixture"]
+        assert "new-fixture" not in client.get("/recipes/readiness", headers=configured).text
+
+
 @pytest.mark.parametrize("bad", [
     {"nutrition": {"protein": 30}}, {"description": "30 g of protein"}, {"description": "Costs ₹50"},
     {"description": "A high-protein dinner."},
@@ -163,6 +190,7 @@ def test_provider_diagnostics_are_correlated_private_and_single_attempt(configur
         body = json.loads(req.content)
         config = body["generationConfig"]
         assert config["maxOutputTokens"] == 2800 and "candidateCount" not in config
+        assert config["thinkingConfig"] == {"thinkingLevel": "minimal"}
         assert config["responseMimeType"] == "application/json" and "ingredients" in config["responseJsonSchema"]["properties"]
         assert json.loads(body["contents"][0]["parts"][0]["text"])["pantry"] == []
         if upstream == "timeout":

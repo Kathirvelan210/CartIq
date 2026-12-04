@@ -13,6 +13,15 @@ test('the API base normalizes the prefix and keeps loopback browser cookies same
  assert.throws(()=>resolveApiUrl('https://user:password@api.example.test',false),/invalid/);
 });
 
+test('only the marked guest preview can use its own private Wi-Fi origin in a release build',()=>{
+ const origin='http://192.168.1.33:8092';
+ assert.equal(resolveApiUrl('/api',false,origin,true),origin+'/api');
+ assert.throws(()=>resolveApiUrl('/api',false,origin),/secure server connection/);
+ assert.throws(()=>resolveApiUrl('http://192.168.1.33:8080/api',false,origin,true),/secure server connection/);
+ assert.throws(()=>resolveApiUrl('/api',false,'http://192.168.attacker.example',true),/secure server connection/);
+ assert.throws(()=>resolveApiUrl('http://192.168.1.33:8092/api',false,undefined,true),/secure server connection/);
+});
+
 test('the API transport sends JSON and bearer auth, preserves errors, and times out while reading',async()=>{
  let received = '';
  const server = createServer(async(req,res)=>{

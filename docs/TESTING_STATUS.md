@@ -1,5 +1,12 @@
 # TESTING_STATUS.md
 
+## Repeat retailer search and cache recovery · 20 November 2026
+
+- Backend: `mvn.cmd -o "-Dtest=ConcurrentComparisonTest,ShopperComparisonControllerTest" test` in `backend`. All 18 tests passed with zero skips, including account and location scoping, subset reuse, duplicate suppression and repeat reservations. Provider responses and credit balances in these tests were fixtures.
+- Frontend: `npm.cmd run typecheck`, `npm.cmd test` (86 passed, zero skipped), and Expo Web export passed.
+- Headless Chrome against the exported local storefront with intercepted fixture APIs restored previously fetched products after reload, reused one retailer from a wider search, prepared only the missing retailer and allowed a fresh preview after empty or expired results.
+- Local runtime: Spring health reported UP, OpenAPI included the authenticated cache route, and the served storefront index matched the export. The private recipe service passed the launcher's authenticated readiness check using the saved credential. Verification made zero live retailer or Gemini requests.
+
 ## GitHub repository verification · 20 November 2026
 
 - Git repository initialized on branch `main`.

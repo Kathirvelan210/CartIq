@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {groceryQueries} from '../src/services/grocery-categories';
+import {departments,featuredDepartments,allDepartments,moreDepartments} from '../src/services/grocery-categories';
 
 test('all marketplace categories provide unique plain-text query suggestions',()=>{
- assert.equal(Object.keys(groceryQueries).length,15);
- assert.deepEqual(groceryQueries.Fruits,['apple','banana','orange','grapes','mango']);
- assert.equal(groceryQueries.Vegetables[0],'tomato');
- assert.equal(groceryQueries['Milk and Dairy'][0],'milk');
- assert.equal(groceryQueries.Snacks[0],'chips');
- for(const suggestions of Object.values(groceryQueries)){
+ assert.equal(featuredDepartments.length,24);
+ assert.equal(new Set([...featuredDepartments,...moreDepartments]).size,allDepartments.length);
+ assert.deepEqual(departments.Fruits.suggestions,['apple','banana','orange','grapes','mango']);
+ assert.equal(departments.Vegetables.suggestions[0],'tomato');
+ assert.equal(departments['Milk and Dairy'].suggestions[0],'milk');
+ assert.equal(departments.Snacks.suggestions[0],'chips');
+ for(const {suggestions,search} of Object.values(departments)){
+  assert.match(search,/^[a-z ]+$/);
   assert.ok(suggestions.length>=2);
   assert.equal(new Set<string>(suggestions).size,suggestions.length);
   for(const query of suggestions)assert.match(query,/^[a-z ]+$/);
@@ -16,10 +18,9 @@ test('all marketplace categories provide unique plain-text query suggestions',()
 });
 
 import {claimBrowseTickets,searchAuthorizedRetailers} from '../src/services/department-lookup';
-import {departmentSearch} from '../src/services/grocery-categories';
 
 test('a submitted query claims at most one unexpired ticket for each uncached retailer at the selected location',()=>{
- assert.equal(departmentSearch.Fruits,'fruits');
+ assert.equal(departments.Fruits.search,'fruits');
  const now=Date.now(),expiresAt=new Date(now+60000).toISOString();
  const milk={query:'milk',retailer:'blinkit',expiresAt};
  const zepto={...milk,retailer:'zepto'},instamart={...milk,retailer:'instamart'};

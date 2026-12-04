@@ -27,10 +27,19 @@ if ($attachEvidence -and (-not $ReconcilePending -or $RequestFingerprint -cnotma
 }
 $LedgerPath = [IO.Path]::GetFullPath($LedgerPath)
 $attemptLimit = 20
+$creditFloor = 0
+try {
+    $floorText = [IO.File]::ReadAllText("$LedgerPath.credit-floor").Trim()
+    if ($floorText -cnotmatch '^(0|[1-9][0-9]{0,8})$') { throw 'Invalid QuickCommerce credit floor.' }
+    $creditFloor = [int]$floorText
+} catch [IO.FileNotFoundException] {
+} catch [IO.DirectoryNotFoundException] {
+}
 try {
     $policy = [IO.File]::ReadAllText("$LedgerPath.attempt-limit").Trim()
-    if ($policy -cnotmatch '^[1-9][0-9]{0,5}$' -or [int]$policy -lt 20) { throw 'Invalid QuickCommerce attempt limit.' }
-    $attemptLimit = [int]$policy
+    if ($policy -ceq 'unlimited') { $attemptLimit = $null }
+    elseif ($policy -cmatch '^[1-9][0-9]{0,5}$' -and [int]$policy -ge 20) { $attemptLimit = [int]$policy }
+    else { throw 'Invalid QuickCommerce attempt limit.' }
 } catch [IO.FileNotFoundException] {
     # The original lifetime limit applies unless this ledger has an explicit extension.
 } catch [IO.DirectoryNotFoundException] {
@@ -70,8 +79,21 @@ try {
         $lines = $null
     }
     if ($null -ne $lines) {
+        $batch = $lines[0] -ceq 'cartiq-qc-batch-pending-v1'
+        if ($batch) {
+            # Only one reserved leg with its own provisional provider receipt is unambiguous here.
+            $provisional = "evidence`t$RequestFingerprint`t$ProviderRequestId`tbatch-awaiting-reconciliation"
+            if (!$ReconcilePending -or !$attachEvidence -or $lines.Length -lt 6 -or $lines[2] -cne 'pending' -or
+                $lines[3] -cne "batch`t$RequestFingerprint" -or $lines -cnotcontains $provisional -or
+                @($lines | Where-Object { $_ -cmatch '\tbatch-awaiting-reconciliation$' }).Count -ne 1 -or
+                $EvidenceReference -ceq 'batch-awaiting-reconciliation') {
+                throw 'Single-leg reconciliation requires the exact reserved fingerprint and its provisional provider request ID.'
+            }
+            # Convert in memory only. All ordinary validation and the atomic write still run below.
+            $lines = @('cartiq-qc-budget-v2', $lines[1], $lines[2]) + @($lines[4..($lines.Length-1)] | Where-Object { $_ -cne $provisional })
+        }
         $recordedBalance = 0
-        if ($lines.Length -lt 3 -or $lines.Length -gt (2 * $attemptLimit + 3) -or $lines[0] -cnotin @('cartiq-qc-budget-v1', 'cartiq-qc-budget-v2') -or
+        if ($lines.Length -lt 3 -or ($null -ne $attemptLimit -and $lines.Length -gt (2 * $attemptLimit + 3)) -or $lines[0] -cnotin @('cartiq-qc-budget-v1', 'cartiq-qc-budget-v2') -or
             -not [int]::TryParse($lines[1], [ref] $recordedBalance) -or $recordedBalance -lt 0 -or
             $lines[2] -cnotin @('settled', 'pending')) {
             throw 'Unrecognized QuickCommerce ledger. Preserve it and review it before continuing.'
@@ -86,7 +108,7 @@ try {
                 $evidencedAttempts.Add($Matches[1]) -and $requestIds.Add($Matches[2])) { continue }
             throw 'Malformed QuickCommerce ledger entry. Preserve the ledger and review it before continuing.'
         }
-        if ($fingerprints.Count -gt $attemptLimit -or -not $evidencedAttempts.IsSubsetOf($fingerprints) -or
+        if (($null -ne $attemptLimit -and $fingerprints.Count -gt $attemptLimit) -or -not $evidencedAttempts.IsSubsetOf($fingerprints) -or
             ($lines[2] -ceq 'pending' -and $fingerprints.Count -eq $evidencedAttempts.Count)) {
             throw 'Invalid QuickCommerce attempt or evidence count.'
         }
@@ -94,7 +116,7 @@ try {
             # The legacy reservation stores an unordered set, so only an unambiguous unevidenced fingerprint can be attached.
             $expectedEvidenceBalance = [long]$recordedBalance + [int]$ConfirmedNoCharge.IsPresent
             if ($VerifiedDashboardBalance -ne $expectedEvidenceBalance -or
-                $fingerprints.Count - $evidencedAttempts.Count -ne 1 -or
+                (!$batch -and $fingerprints.Count - $evidencedAttempts.Count -ne 1) -or
                 -not $fingerprints.Contains($RequestFingerprint) -or $evidencedAttempts.Contains($RequestFingerprint) -or
                 $requestIds.Contains($ProviderRequestId.ToString())) {
                 throw 'The billing evidence does not match one unambiguous pending reservation.'
@@ -124,12 +146,15 @@ try {
         if ($ReconcilePending) { throw 'There is no existing ledger to reconcile.' }
         Write-Ledger "cartiq-qc-budget-v1`n$VerifiedDashboardBalance`nsettled`n" $false
     }
+    $available = [Math]::Max(0, $VerifiedDashboardBalance - $creditFloor)
+    if ($null -ne $attemptLimit) { $available = [Math]::Min($available, $attemptLimit - $attempts) }
     [pscustomobject]@{
         Status = $action
         VerifiedBalance = $VerifiedDashboardBalance
         AttemptsRecorded = $attempts
-        ExperimentCreditsLeft = $attemptLimit - $attempts
-        AllowanceAboveFloor = [Math]::Min($attemptLimit - $attempts, $VerifiedDashboardBalance)
+        ExperimentCreditsLeft = if ($null -eq $attemptLimit) { 'Unlimited' } else { $attemptLimit - $attempts }
+        ProtectedCredits = $creditFloor
+        AllowanceAboveFloor = $available
         ProviderRequests = 0
     }
 } finally {

@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 public final class Models {
@@ -38,6 +39,7 @@ public final class Models {
     public record ExpenseInput(@NotBlank String categoryId,@Min(1) @Max(100000000) long amountMinor,@NotBlank @Size(max=200) String note) {}
     public record CategorySpend(String category,long amountMinor) {}
     public record MonthSpend(String month,long amountMinor) {}
+    public record ShoppingDay(LocalDate day,long amountMinor,long purchases,long packs,long expenses) {}
     public record Budget(String month,Long limitMinor,long spentMinor,Long remainingMinor,List<CategorySpend> categories) {}
     public record PurchaseInput(@NotBlank String requestKey,@NotBlank String locationId,@NotBlank String platform,@NotEmpty @Size(max=30) List<@Valid BasketLine> items) {}
     public record Purchase(String id,String platform,long totalMinor,long savingsMinor,Instant purchasedAt,boolean sample,int itemCount) {}
@@ -56,7 +58,7 @@ public final class Models {
     public record Recommendation(Product product,String reason) {}
     public record AssistantInput(@NotBlank @Size(max=1000) String message,@NotBlank String locationId) {}
     public record AssistantAnswer(String text,String engine,List<Product> products,List<String> sources,boolean sample) {}
-    public record Overview(Budget budget,List<Purchase> recentPurchases,List<Recommendation> recommendations,List<MonthSpend> trend,int watchCount,int unreadNotifications,int dueCount) {}
+    public record Overview(Budget budget,List<Purchase> recentPurchases,List<Recommendation> recommendations,List<MonthSpend> trend,List<ShoppingDay> shoppingDays,int watchCount,int unreadNotifications,int dueCount) {}
     public record DeviceInput(@NotBlank @Size(max=1000) @jakarta.validation.constraints.Pattern(regexp="[A-Za-z0-9_:-]+") String token,
         @Size(max=1000) @jakarta.validation.constraints.Pattern(regexp="[A-Za-z0-9_:-]+") String previousToken) {}
     public record ErrorBody(String code,String message) {}

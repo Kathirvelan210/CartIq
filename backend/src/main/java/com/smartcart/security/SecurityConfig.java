@@ -52,10 +52,24 @@ public class SecurityConfig {
         AccessDeniedHandler forbidden=(request,response,error)->{
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setContentType("application/json");
-            response.getWriter().write("{\"code\":\"FORBIDDEN\",\"message\":\"You do not have access to this resource.\"}");
+            if (!shoppingEnabled && request.getRequestURI().startsWith(request.getContextPath()+"/api/shopping/retailers/")) {
+                response.getWriter().write("{\"code\":\"RETAILER_SEARCH_DISABLED\",\"message\":\"Retailer shopping is turned off on this server. Enable shopping in the CartIQ launcher to compare prices.\"}");
+            } else {
+                response.getWriter().write("{\"code\":\"FORBIDDEN\",\"message\":\"You do not have access to this resource.\"}");
+            }
         };
         return http.cors(c->c.configurationSource(cors)).csrf(c->c.disable()).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a->{
+                a.requestMatchers(org.springframework.http.HttpMethod.POST,"/api/rs/payments/webhook").permitAll();
+                a.requestMatchers("/api/rs/super/**").hasAuthority("SCOPE_super_admin");
+                a.requestMatchers(org.springframework.http.HttpMethod.PUT,"/api/rs/staff/products/*").hasAuthority("SCOPE_store_admin");
+                a.requestMatchers("/api/rs/staff/**").hasAnyAuthority("SCOPE_store_admin","SCOPE_super_admin");
+                a.requestMatchers(org.springframework.http.HttpMethod.GET,"/api/rs/products","/api/rs/products/*/photo/*","/api/rs/methods").permitAll();
+                a.requestMatchers(org.springframework.http.HttpMethod.POST,"/api/rs/saved-prices","/api/rs/comparison").permitAll();
+                a.requestMatchers(org.springframework.http.HttpMethod.PUT,"/api/me/cart").denyAll();
+                a.requestMatchers(org.springframework.http.HttpMethod.POST,"/api/shopping/retailers/private-search/compare-all/*/basket/add",
+                    "/api/shopping/retailers/private-search/compare-all/basket/quantity","/api/shopping/retailers/marketplace/cart",
+                    "/api/recipes/*/cart","/api/me/recipe-intelligence/cart").denyAll();
                 a.requestMatchers("/api/location-lookup/options").permitAll();
                 if ("google-demo".equals(geocoderProvider)) a.requestMatchers("/api/location-lookup/**").authenticated();
                 else a.requestMatchers("/api/location-lookup/**").permitAll();

@@ -6,6 +6,7 @@ RUN useradd --create-home cartiq
 COPY app.py ./
 COPY training.py ./
 COPY recipe_generation.py ./
+COPY gemini_credentials.py ./
 COPY price_prediction.py ./
 RUN mkdir -p ./models && chmod 755 ./models
 USER cartiq

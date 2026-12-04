@@ -1,4 +1,4 @@
-import {fruitIdentity,fruitWeight} from './fruit-identity';
+import {produceIdentity,weightBounds,weightRange,listingTitle,packagedTitlesMatch} from './grocery-identity';
 export type RetailerId = 'blinkit'|'zepto'|'instamart';
 export const retailerIds:readonly RetailerId[]=['blinkit','zepto','instamart'];
 
@@ -15,19 +15,43 @@ export type PriceCandidate = {title:string;brand:string|null;available:boolean|n
  normalizedPack:{count:number;each:{amount:number;unit:string}}|null};
 
 const clean=(value?:string|null)=>(value??'').normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+const countedWeight=/^(\d+(?:\.\d+)?\s*(?:g|kg))\s*\((\d+)\s*[-–]\s*(\d+)\s*(?:pcs?|pieces?)\)$/;
 
+function measuredPack(item:PriceCandidate){
+ const normalized=item.normalizedPack;
+ const label=clean(item.pack),counted=label.match(countedWeight);
+ if(counted&&(Number(counted[2])<1||Number(counted[3])<Number(counted[2])))return null;
+ const exact=(counted?.[1]??label).match(/^(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(kg|g|grams?|kilograms?|ml|l|ltr|litres?|liters?|pc|pcs|pieces?|small|medium|large)(?:\s*[x×]\s*(\d+))?$/);
+ if(exact?.[1]&&exact[4])return null;
+ const unit=exact?.[3]??'';
+ const raw=exact?{count:Number(exact[1]??exact[4]??1),each:{amount:Number(exact[2])*(/^(kg|kilograms?|l|ltr|litres?|liters?)$/.test(unit)?1000:1),
+  unit:/^(kg|kilograms?|g|grams?)$/.test(unit)?'g':/^(ml|l|ltr|litres?|liters?)$/.test(unit)?'ml':/^(pc|piece)/.test(unit)?'piece':unit}}:null;
+ if(normalized&&raw&&(normalized.count!==raw.count||normalized.each.amount!==raw.each.amount||normalized.each.unit!==raw.each.unit))return null;
+ const pack=normalized??raw;
+ return pack&&Number.isSafeInteger(pack.count)&&pack.count>0&&Number.isFinite(pack.each.amount)&&pack.each.amount>0?pack:null;
+}
 function packKey(item:PriceCandidate):string|null {
- const pack=item.normalizedPack;
- if(fruitIdentity(item)){
-  const range=fruitWeight(item.pack);
-  if(range)return JSON.stringify([range,pack?.count??1]);
-  if(!pack){
-   const exact=clean(item.pack).match(/^(\d+(?:\.\d+)?)\s*(kg|g|pc|pcs|pieces?)$/);
-   if(exact&&Number(exact[1])>0)return JSON.stringify([1,Number(exact[1])*(exact[2]==='kg'?1000:1),/^(?:kg|g)$/.test(exact[2]!)?'g':'piece']);
-  }
+ const range=weightRange(item.pack);
+ if(range)return JSON.stringify([range,item.normalizedPack?.count??1]);
+ const pack=measuredPack(item);
+ return pack?JSON.stringify([pack.count,pack.each.amount,pack.each.unit]):null;
+}
+
+// A tie-breaker for similar listings only. Never convert pieces into grams.
+export function packAffinity(left:PriceCandidate,right:PriceCandidate){
+ const key=packKey(left);
+ if(key&&key===packKey(right))return 3;
+ const a=measuredPack(left),b=measuredPack(right);
+ const rangeA=weightBounds(left.pack),rangeB=weightBounds(right.pack);
+ if(rangeA||rangeB){
+  const bounds=(range:typeof rangeA,pack:typeof a)=>range??(pack?.each.unit==='g'?{low:pack.each.amount*pack.count,high:pack.each.amount*pack.count}:null);
+  const x=bounds(rangeA,a),y=bounds(rangeB,b);
+  return x&&y?1+Math.min(1,x.high/y.low,y.high/x.low):0;
  }
- if(!pack||!Number.isSafeInteger(pack.count)||pack.count<1||!Number.isFinite(pack.each.amount)||pack.each.amount<=0)return null;
- return JSON.stringify([pack.count,pack.each.amount,pack.each.unit]);
+ if(!a||!b)return 0;
+ if(a.each.unit!==b.each.unit)return a.count===b.count?0.25:0;
+ const x=a.count*a.each.amount,y=b.count*b.each.amount;
+ return (a.count===b.count?1:0.5)+Math.min(x,y)/Math.max(x,y);
 }
 
 function barcodeEvidence(item:PriceCandidate) {
@@ -44,33 +68,36 @@ function barcodeEvidence(item:PriceCandidate) {
 export function listingMatch(left:PriceCandidate,right:PriceCandidate) {
  const leftCode=barcodeEvidence(left),rightCode=barcodeEvidence(right);
  const shared=!!leftCode.gtin&&leftCode.gtin===rightCode.gtin;
- const fruit=fruitIdentity(left),otherFruit=fruitIdentity(right);
+ const fruit=produceIdentity(left),otherFruit=produceIdentity(right);
  const produce=!!fruit&&!!otherFruit;
  const brand=produce?fruit.brand:clean(left.brand),otherBrand=produce?otherFruit.brand:clean(right.brand);
- const title=produce?fruit.title:clean(left.title),otherTitle=produce?otherFruit.title:clean(right.title);
+ const title=produce?fruit.title:listingTitle(left),otherTitle=produce?otherFruit.title:listingTitle(right);
+ const sameTitle=produce?title===otherTitle:packagedTitlesMatch(left,right);
  const pack=packKey(left),otherPack=packKey(right);
  const fields=[
   [brand,otherBrand,'brand'],[pack,otherPack,'pack'],
   [clean(left.variant),clean(right.variant),'variant'],[clean(left.flavour),clean(right.flavour),'flavour'],[clean(left.formulation),clean(right.formulation),'formulation'],
  ] as const;
  const conflicts=fields.filter(([a,b])=>a&&b&&a!==b).map(([, ,label])=>label);
+ const leftCount=clean(left.pack).match(countedWeight),rightCount=clean(right.pack).match(countedWeight);
+ if(leftCount&&rightCount&&(leftCount[2]!==rightCount[2]||leftCount[3]!==rightCount[3]))conflicts.push('pack');
  const partialVariant=fields.slice(2).some(([a,b])=>Boolean(a)!==Boolean(b));
- const score=(title&&title===otherTitle?35:0)+(brand===otherBrand?(brand?25:produce?20:0):0)
+ const score=(title&&sameTitle?35:0)+(brand===otherBrand?(brand?25:produce?20:0):0)
   +(pack&&pack===otherPack?30:0)+(shared?10:0);
- if(Boolean(fruit)!==Boolean(otherFruit))return {decision:'review' as const,score,reason:'Fruit identity or preparation differs'};
+ if(Boolean(fruit)!==Boolean(otherFruit))return {decision:'review' as const,score,reason:'Produce identity or preparation differs'};
  if(leftCode.conflict||rightCode.conflict)return {decision:'review' as const,score,reason:'Conflicting or invalid barcode evidence'};
  if(conflicts.length)return {decision:shared?'review' as const:'distinct' as const,score,
   reason:shared?'Shared barcode conflicts with '+conflicts.join(', '):'Different '+conflicts.join(', ')};
  if(leftCode.gtin&&rightCode.gtin&&!shared)return {decision:'distinct' as const,score,reason:'Different verified-format barcodes'};
- if((brand||produce)&&brand===otherBrand&&title&&title===otherTitle&&pack&&pack===otherPack&&!partialVariant){
-  return {decision:'confirmed' as const,score,reason:produce?'Same fruit, preparation and labelled pack':shared?'Matching barcode, title, brand and pack':'Matching title, brand and pack'};
+ if((produce||brand&&!['unbranded','generic'].includes(brand))&&brand===otherBrand&&title&&sameTitle&&pack&&pack===otherPack&&!partialVariant){
+  return {decision:'confirmed' as const,score,reason:produce?'Same produce, preparation and labelled pack':shared?'Matching barcode, title, brand and pack':'Matching title, brand and pack'};
  }
  return {decision:'review' as const,score,reason:partialVariant?'Flavour or formulation needs confirmation':'Incomplete or differing listing identity'};
 }
 
 export function listingUnitPrice(item:PriceCandidate) {
- const pack=item.normalizedPack;
- if(!packKey(item)||!pack||fruitWeight(item.pack)||!knownPrice(item))return null;
+ const pack=measuredPack(item);
+ if(!pack||weightRange(item.pack)||!knownPrice(item))return null;
  const unit=({g:'kg',ml:'litre',piece:'piece'} as Record<string,string>)[pack.each.unit];
  if(!unit)return null;
  return {unit,minor:Math.round(item.priceMinor!*(unit==='piece'?1:1000)/(pack.count*pack.each.amount))};
@@ -111,16 +138,23 @@ export function listingReview<T extends PriceCandidate>(retailers:readonly Retai
  return decisions.sort((a,b)=>b.match.score-a.match.score);
 }
 
+export function comparisonKey(item:PriceCandidate){
+ const pack=packKey(item),produce=produceIdentity(item);
+ const rawBrand=clean(item.brand);
+ const brand=produce?.brand??(['unbranded','generic'].includes(rawBrand)?'':rawBrand);
+ const title=produce?.title??listingTitle(item).split(' ').sort().join(' ');
+ if(!pack||(!produce&&!brand)||!title)return null;
+ return JSON.stringify([produce?'produce':'listing',brand,title,pack,clean(item.variant),clean(item.flavour),clean(item.formulation)]);
+}
+
 export function matchingPrices<T extends PriceCandidate>(
  retailers:readonly RetailerItems<T>[],
 ) {
  const groups=new Map<string,ListingRow<T>[]>();
  for(const row of retailers){
   for(const item of row.products){
-   const pack=packKey(item);
-   const fruit=fruitIdentity(item);
-   if(!pack||(!fruit&&!clean(item.brand))||!clean(item.title))continue;
-   const key=JSON.stringify([fruit?'fruit':'listing',fruit?.brand??clean(item.brand),fruit?.title??clean(item.title),pack,clean(item.variant),clean(item.flavour),clean(item.formulation)]);
+   const key=comparisonKey(item);
+   if(!key)continue;
    const offers=groups.get(key)||[];
    offers.push({retailer:row.retailer,item,fetchedAt:row.fetchedAt});groups.set(key,offers);
   }

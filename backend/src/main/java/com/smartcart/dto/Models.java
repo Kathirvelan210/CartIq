@@ -12,7 +12,10 @@ public final class Models {
     public record User(String id,String name,String email,String role,boolean sample) {}
     public record Session(String token,User user) {}
     public record Register(@NotBlank @Size(min=2,max=80) String name,@NotBlank @Email @Size(max=254) String email,@NotBlank @Size(min=12,max=72) String password,@Pattern(regexp="^$|^\\+?[0-9 -]{10,15}$") String phone) {}
-    public record Login(@NotBlank @Email String email,@NotBlank @Size(max=72) String password) {}
+    public record Login(@NotBlank @Email String email,@NotBlank @Size(max=72) String password,
+                        @Size(min=12,max=72) String newPassword) {
+        public Login(String email,String password){this(email,password,null);}
+    }
     public record Name(@NotBlank @Size(min=2,max=80) String name) {}
     public record Password(@NotBlank String currentPassword,@NotBlank @Size(min=12,max=72) String newPassword) {}
     public record Location(String id,String name,String city,String postcode) {}

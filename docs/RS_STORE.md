@@ -4,6 +4,14 @@ RS Store sells its own stock through CartIQ. Blinkit, Zepto and Swiggy Instamart
 
 ## Set up the first super admin
 
+On a new database with zero users, the local backend creates the first owner automatically. Sign in as `superadmin@raydansolution.com` using the temporary password supplied privately by the project owner. Set a new password of at least 12 characters to open the dashboard. The temporary password works once per installation. The repository contains its BCrypt hash.
+
+The `local` and `mysql-local` profiles enable this setup by default. For a fresh hosted production database, set `RS_ENABLE_TEAM_LOGIN=true` on the backend before first startup to use the team login. Complete sign-in before opening access to other users. Remove the setting after setup. Setting it to `false` prevents automatic provisioning. The flag controls account creation only.
+
+### Use a custom owner instead
+
+If an owner already exists, startup keeps that account and its password. Explicit owner credentials take precedence over the preset on first startup.
+
 In PowerShell in the CartIQ project folder, run the following command. Use a new staff email and a password of at least 12 characters. Email is the login username.
 
 ```powershell

@@ -156,7 +156,7 @@ export const api={
  verifyPinLocation:(candidate:Place,consent:LocationConsent,signal?:AbortSignal)=>request<Place>('/location-lookup/pin/verify',
   {method:'POST',headers:locationConsentHeaders(consent),body:JSON.stringify(candidate),signal}),
  locations:()=>request<Location[]>('/locations'),
- login:(email:string,password:string)=>request<Session>('/auth/login',{method:'POST',body:JSON.stringify({email,password})}),
+ login:(email:string,password:string,newPassword?:string)=>request<Session>('/auth/login',{method:'POST',body:JSON.stringify({email,password,newPassword})}),
  register:(name:string,email:string,password:string,phone?:string)=>request<Session>('/auth/register',{method:'POST',body:JSON.stringify({name,email,password,phone})}),
  demo:()=>request<Session>('/auth/demo',{method:'POST'}),
  me:(signal?:AbortSignal)=>request<User>('/me',{signal}),

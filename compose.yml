@@ -34,6 +34,9 @@ services:
     build: ./backend
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      RS_ENABLE_TEAM_LOGIN: ${RS_ENABLE_TEAM_LOGIN:-false}
+      RS_SUPER_ADMIN_EMAIL: ${RS_SUPER_ADMIN_EMAIL:-}
+      RS_SUPER_ADMIN_PASSWORD: ${RS_SUPER_ADMIN_PASSWORD:-}
       PORT: "8080"
       DB_URL: 'jdbc:mysql://db:3306/cartiq?connectionTimeZone=UTC&sslMode=REQUIRED'
       DB_USERNAME: ${DB_USERNAME:?Set DB_USERNAME}

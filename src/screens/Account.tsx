@@ -3,6 +3,7 @@ import {KeyboardAvoidingView,Modal,Platform,Pressable,Text,View} from 'react-nat
 import {ArrowUpRight,ChevronRight,Heart,LogOut,MapPin,Settings,Shield,UserRound} from 'lucide-react-native';
 import {C} from '../theme';
 import {useStore} from '../store';
+import {ApiError} from '../services/api-client';
 import {api,setToken,wifiGuest} from '../services/api';
 import {Back,Button,Field,Heading,Label,ui} from '../components/ui';
 export function Account({openAuth,openAdmin,openLocation,openSaved}:{openSaved:()=>void;openAuth:()=>void;openAdmin:()=>void;openLocation:()=>void}) {const {user,demo,offline,location,saved,logout,toast,setUser}=useStore();const [editing,setEditing]=useState(false),[name,setName]=useState(user?.name||''),[busy,setBusy]=useState(false),[mode,setMode]=useState<'password'|'email'|'verifyEmail'|null>(null),[current,setCurrent]=useState(''),[next,setNext]=useState(''),[confirmLogout,setConfirmLogout]=useState(false);
@@ -50,7 +51,54 @@ export function Account({openAuth,openAdmin,openLocation,openSaved}:{openSaved:(
  <View style={{alignItems:'center',marginVertical:30,gap:4}}><Text style={{color:C.green,fontSize:22,fontWeight:'800',letterSpacing:-1}}>cartiq<Text style={{color:C.brandStar}}>✦</Text></Text><Label muted style={{fontSize:11}}>Shop smart. Save more.</Label><Label muted style={{fontSize:10,marginTop:8}}>Version 1.0.0 · Raydon Solutions</Label></View></View>;
 }
 export function Auth({back}:{back:()=>void}) {const {offline,demo,setUser,toast}=useStore();const [register,setRegister]=useState(false),[name,setName]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[phone,setPhone]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [firstLogin,setFirstLogin]=useState(false);
+ const [replacement,setReplacement]=useState('');
+ const [confirmation,setConfirmation]=useState('');
+ function cancelSetup(){
+  setFirstLogin(false);
+  setPassword('');
+  setReplacement('');
+  setConfirmation('');
+  setError('');
+ }
  if(wifiGuest)return <View style={ui.card}><Back onPress={back} title="Back to browsing"/><Heading>Guest preview</Heading><Label>Browse CartIQ on this Wi-Fi connection. Signing in and checking out require the hosted HTTPS app.</Label></View>;
- async function submit(){setError('');if(register&&name.trim().length<2){setError('Please enter your full name.');return;}if(!/^\S+@\S+\.\S+$/.test(email.trim())){setError('Please enter a valid email address.');return;}if(password.length<(register?12:1)){setError('Use at least 12 characters for your password.');return;}if(phone&&!/^\+?[\d\s-]{10,15}$/.test(phone)){setError('Please enter a valid phone number.');return;}if(offline){setError('Account creation is available after your secure backend is connected. You can explore products and saved finds now.');return;}setBusy(true);try{const session=register?await api.register(name.trim(),email.trim(),password,phone||undefined):await api.login(email.trim(),password);await setToken(session.token);setUser(session.user);toast(`Welcome, ${session.user.name}.`);back();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ async function submit(){
+  setError('');
+  if(register&&name.trim().length<2){setError('Please enter your full name.');return;}
+  if(!/^\S+@\S+\.\S+$/.test(email.trim())){setError('Please enter a valid email address.');return;}
+  if(password.length<(register?12:1)){setError('Use at least 12 characters for your password.');return;}
+  if(register&&phone&&!/^\+?[\d\s-]{10,15}$/.test(phone)){setError('Please enter a valid phone number.');return;}
+  if(offline){setError('Account creation is available after your secure backend is connected. You can explore products and saved finds now.');return;}
+  if(firstLogin){
+   if(replacement.length<12||!replacement.trim()||replacement===password){
+    setError('Choose a different password with at least 12 characters.');return;
+   }
+   if(replacement!==confirmation){setError('The passwords do not match.');return;}
+  }
+  setBusy(true);
+  try{
+   const session=register?await api.register(name.trim(),email.trim(),password,phone||undefined):
+    await api.login(email.trim(),password,firstLogin?replacement:undefined);
+   await setToken(session.token);
+   setUser(session.user);
+   toast(`Welcome, ${session.user.name}.`);
+   back();
+  }catch(e){
+   if(!register&&e instanceof ApiError&&e.status===428){
+    setFirstLogin(true);
+   }else{
+    setError((e as Error).message);
+   }
+  }finally{setBusy(false);}
+ }
+ if(firstLogin)return <View style={{maxWidth:480,width:'100%',alignSelf:'center',gap:10}}>
+  <Back onPress={cancelSetup} title="Back to sign in"/>
+  <Heading>Set your superadmin password</Heading>
+  <Label muted>Choose a new password for {email.trim()} on this server. The temporary password expires when you finish setup.</Label>
+  <Field label="New password (at least 12 characters)" value={replacement} onChangeText={setReplacement} secureTextEntry autoComplete="new-password"/>
+  <Field label="Confirm new password" value={confirmation} onChangeText={setConfirmation} secureTextEntry autoComplete="new-password"/>
+  {!!error&&<View accessibilityRole="alert"><Label style={{color:C.red}}>{error}</Label></View>}
+  <Button title="Save password and sign in" onPress={submit} loading={busy}/>
+ </View>;
  return <View style={{maxWidth:480,width:'100%',alignSelf:'center'}}><Back onPress={back} title="Your CartIQ account"/><View style={{width:64,height:64,borderRadius:20,backgroundColor:C.green,alignItems:'center',justifyContent:'center',marginTop:20,marginBottom:25}}><Text style={{fontSize:32,fontWeight:'900',color:C.lime}}>c.</Text></View><Heading style={{fontSize:34,lineHeight:40}}>{register?'Good savings start here.':'Welcome back, smart shopper.'}</Heading><Label muted style={{marginTop:12,marginBottom:30}}>{register?'Make room for better finds and everyday savings.':'Your favourites and better prices are waiting for you.'}</Label>{register&&<Field label="Full name" value={name} onChangeText={setName} autoComplete="name"/>}<Field label="Email address" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email"/><Field label={register?'Password (at least 12 characters)':'Password'} value={password} onChangeText={setPassword} secureTextEntry autoComplete={register?'new-password':'current-password'}/>{register&&<Field label="Phone number (optional)" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel"/>}{error&&<View accessibilityRole="alert" style={{backgroundColor:C.orangeLight,padding:14,borderRadius:12,marginBottom:18}}><Label style={{color:C.red,fontSize:12}}>{error}</Label></View>}<Button title={register?'Create account':'Sign in'} onPress={submit} loading={busy}/>{!offline&&demo&&<View style={{marginTop:12}}><Button secondary title="Try a private sample workspace" loading={busy} onPress={()=>{setBusy(true);api.demo().then(async session=>{await setToken(session.token);setUser(session.user);toast('Your private sample workspace is ready.');back();}).catch(e=>setError(e.message)).finally(()=>setBusy(false));}}/></View>}<Pressable accessibilityRole="button" onPress={()=>{setRegister(!register);setError('');}} style={{padding:22,alignItems:'center'}}><Label muted>{register?'Already have an account?':'New to CartIQ?'} <Text style={{fontWeight:'700',color:C.green}}>{register?'Sign in':'Create an account'}</Text></Label></Pressable><Label muted style={{fontSize:11,textAlign:'center'}}>Your credentials are sent securely to CartIQ. Passwords are never stored on your device.</Label></View>;
 }

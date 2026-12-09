@@ -18,6 +18,7 @@ import static com.smartcart.repository.Db.*;
 
 @Service
 public class AuthService {
+    private static final String TEAM_PASSWORD_HASH="$2a$12$ecL.2jJlnnQMCTFacHgKAuKeNsEn5hBHiV4HyHnJcXR0/XCngKTv2";
     private final UserRepository users;private final Db db;private final PasswordEncoder passwords;private final JwtEncoder encoder;
     public record Issued(Session session,String refresh) {}
     public AuthService(UserRepository users,Db db,PasswordEncoder passwords,JwtEncoder encoder){this.users=users;this.db=db;this.passwords=passwords;this.encoder=encoder;}
@@ -36,7 +37,13 @@ public class AuthService {
         email=email.strip().toLowerCase(Locale.ROOT);
         if(password.length()<12 || passwordTooLong(password) || !email.matches("[^ @]+@[^ @]+[.][^ @]+"))throw ApiException.bad("Use an email login and a password of 12 or more characters within 72 bytes.");
         if(users.findByEmail(email).isPresent())throw new ApiException(HttpStatus.CONFLICT,"This email is already registered.");
-        UserEntity user=new UserEntity();user.id=id();user.name=name.strip();user.email=email;user.role=role;user.passwordHash=passwords.encode(password);
+        saveStaff(name.strip(),email,role,passwords.encode(password));
+    }
+    @Transactional public void createInitialOwner(){
+        saveStaff("RS Store owner","superadmin@raydansolution.com","super_admin",TEAM_PASSWORD_HASH);
+    }
+    private void saveStaff(String name,String email,String role,String passwordHash){
+        UserEntity user=new UserEntity();user.id=id();user.name=name;user.email=email;user.role=role;user.passwordHash=passwordHash;
         users.saveAndFlush(user);
         db.insert("user_profiles",fields("user_id",user.id));db.insert("user_preferences",fields("user_id",user.id));
     }
@@ -44,6 +51,20 @@ public class AuthService {
         UserEntity u=users.findByEmail(r.email().trim().toLowerCase(Locale.ROOT)).orElse(null);
         if(u==null||passwordTooLong(r.password())||!passwords.matches(r.password(),u.passwordHash)){
             throw new ApiException(HttpStatus.UNAUTHORIZED,"Email or password is incorrect.");
+        }
+        if("super_admin".equals(u.role) && TEAM_PASSWORD_HASH.equals(u.passwordHash)){
+            if(r.newPassword()==null){
+                throw new ApiException(HttpStatus.PRECONDITION_REQUIRED,"Choose a new password to finish superadmin setup.");
+            }
+            if(r.newPassword().isBlank() || passwordTooLong(r.newPassword()) || passwords.matches(r.newPassword(),TEAM_PASSWORD_HASH)){
+                throw ApiException.bad("Choose a different password of at least 12 characters and at most 72 UTF-8 bytes.");
+            }
+            // Only one first sign-in may claim the account, even across server instances.
+            int changed=db.run("UPDATE users SET password_hash=?,updated_at=? WHERE id=? AND password_hash=?",
+                passwords.encode(r.newPassword()),Instant.now(),u.id,TEAM_PASSWORD_HASH);
+            if(changed!=1)throw new ApiException(HttpStatus.CONFLICT,"Setup is complete. Sign in with the new password.");
+        }else if(r.newPassword()!=null){
+            throw ApiException.bad("Sign in with your current password.");
         }
         return issue(u);
     }

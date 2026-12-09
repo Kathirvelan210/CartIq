@@ -1,5 +1,9 @@
 # CartIQ team handoff
 
+### First superadmin sign-in
+
+On a fresh local installation, start CartIQ and sign in as `superadmin@raydansolution.com` using the temporary password shared privately by the project owner. Choose a new password for this installation to open the dashboard. Existing installations use their saved credentials. See [RS Store setup](docs/RS_STORE.md) for hosted servers and custom credentials.
+
 ## Run locally on Windows
 
 Double-click **Start-CartIQ.bat** in the project folder. It reuses running services, builds the Expo web frontend if the local export is missing, and opens [CartIQ](http://localhost:8092/) once the Spring backend is healthy. For a terminal-only readiness check and startup, use `Start-CartIQ.bat -NoBrowser`. The existing local launchers require Node.js, installed project dependencies (`npm ci`), Java 17+ and Maven with the project dependencies cached. The optional recipe service also needs its configured Python virtual environment.
